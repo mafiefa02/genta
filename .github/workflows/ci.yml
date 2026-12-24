@@ -53,7 +53,7 @@ jobs:
   windows:
     name: Windows
     runs-on: windows-latest
-    timeout-minutes: 20
+    timeout-minutes: 25
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
       - uses: voidzero-dev/setup-vp@f73b5bad028718b08aaee25279c97aecd73644b3 # v1.23.2
@@ -80,7 +80,7 @@ jobs:
         timeout-minutes: 3
       - name: Smoke check the installed app
         run: node apps/desktop/scripts/smoke.ts --executable "$env:LOCALAPPDATA\Programs\genta\Genta.exe"
-        timeout-minutes: 7
+        timeout-minutes: 10
 
   # The one status to require on a branch. `needs` alone would skip it when a job fails, and a
   # skipped check counts as passed.

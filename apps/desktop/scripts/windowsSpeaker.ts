@@ -71,6 +71,8 @@ export const startSpeakerMeter = async () => {
   };
 };
 
+export type SpeakerMeter = Awaited<ReturnType<typeof startSpeakerMeter>>;
+
 /**
  * Does what **Disable** in Windows' sound settings does, to every speaker. Windows refuses to
  * disable a sound device itself while it plays. The interface is undocumented, so a new Windows
