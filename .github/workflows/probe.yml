@@ -1,0 +1,20 @@
+name: Probe
+on: { push: { branches: ["probe/**"] } }
+permissions: { contents: read }
+jobs:
+  probe:
+    strategy: { fail-fast: false, matrix: { audio: [none, virtual] } }
+    name: Probe (audio ${{ matrix.audio }})
+    runs-on: windows-latest
+    timeout-minutes: 8
+    steps:
+      - uses: actions/checkout@v5
+      - run: npm install --no-save electron@45.8.2
+      - if: matrix.audio == 'virtual'
+        uses: LABSN/sound-ci-helpers@v1
+      - run: Get-CimInstance Win32_SoundDevice | Format-Table Name, Status; Get-Service AudioSrv
+      - shell: bash
+        run: node -e "require('child_process').spawnSync(require('electron'),['.'],{stdio:'inherit',timeout:150000})"
+      - name: Run key keeps a user's choice
+        shell: bash
+        run: node -e "require('child_process').spawnSync(require('electron'),['login.cjs'],{stdio:'inherit',timeout:30000})"
