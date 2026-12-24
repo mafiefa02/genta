@@ -906,4 +906,66 @@ layer(NodeServices.layer)("BellEngine", (it) => {
       }).pipe(runGenta);
     }),
   );
+
+  it.effect("records the days off when a clock that was far ahead gets a shorter correction", () =>
+    Effect.gen(function* () {
+      const { runGenta, setWallClock } = yield* makeComputer(JAKARTA, `${MONDAY} 06:00`);
+      yield* Effect.andThen(publish(SCHOOL_DAYS), TestClock.adjust("10 seconds")).pipe(runGenta);
+      yield* setWallClock("2027-02-19 07:00");
+      yield* Effect.gen(function* () {
+        yield* TestClock.adjust("10 seconds");
+        yield* setWallClock("2027-01-20 07:00");
+        yield* TestClock.adjust("10 seconds");
+        assert.deepStrictEqual(yield* rings(MONDAY), ["06:45 missed"]);
+        assert.deepStrictEqual(yield* rings(TUESDAY), ["06:45 missed"]);
+      }).pipe(runGenta);
+    }),
+  );
+
+  it.effect("records a bell that passed while the clock was far ahead and corrected in steps", () =>
+    Effect.gen(function* () {
+      const { runGenta, setWallClock } = yield* makeComputer(JAKARTA, `${MONDAY} 06:30`);
+      yield* Effect.gen(function* () {
+        yield* publish(SCHOOL_DAYS);
+        yield* setWallClock("2027-02-28 06:30");
+        yield* TestClock.adjust("20 minutes");
+        yield* setWallClock("2027-02-10 06:50");
+        yield* TestClock.adjust("10 seconds");
+        yield* setWallClock(`${MONDAY} 06:51`);
+        yield* TestClock.adjust("10 seconds");
+        assert.deepStrictEqual(yield* rings(MONDAY), ["06:45 missed"]);
+      }).pipe(runGenta);
+    }),
+  );
+
+  it.effect("adds nothing to a minute that is already recorded when the clock goes far back", () =>
+    Effect.gen(function* () {
+      const { runGenta, setWallClock } = yield* makeComputer(JAKARTA, `${MONDAY} 07:00`);
+      yield* publish(SCHOOL_DAYS).pipe(runGenta);
+      // Six weeks off.
+      yield* setWallClock("2027-03-01 07:00");
+      yield* Effect.gen(function* () {
+        yield* publish({ monday: [bell("06:45", "Baru", "baru.mp3")] });
+        yield* setWallClock("2027-03-10 07:00");
+        yield* TestClock.adjust("10 seconds");
+        yield* setWallClock("2027-02-05 07:00");
+        yield* TestClock.adjust("10 seconds");
+        assert.deepStrictEqual(yield* rings("2027-02-01"), ["06:45 missed"]);
+      }).pipe(runGenta);
+    }),
+  );
+
+  it.effect("adds nothing to past days when the clock is set back a little after a holiday", () =>
+    Effect.gen(function* () {
+      const { runGenta, setWallClock } = yield* makeComputer(JAKARTA, `${MONDAY} 07:00`);
+      yield* publish(SCHOOL_DAYS).pipe(runGenta);
+      yield* setWallClock("2027-03-15 07:00");
+      yield* Effect.gen(function* () {
+        yield* publish({ monday: [bell("06:30")] });
+        yield* setWallClock("2027-03-15 06:50");
+        yield* TestClock.adjust("10 seconds");
+        assert.deepStrictEqual(yield* rings("2027-03-08"), ["06:45 missed"]);
+      }).pipe(runGenta);
+    }),
+  );
 });
