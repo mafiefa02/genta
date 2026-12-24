@@ -1,0 +1,23 @@
+{
+  "name": "@genta/desktop",
+  "version": "2.0.0-alpha.0",
+  "private": true,
+  "description": "Aplikasi bel sekolah",
+  "author": "Afief Abdurrahman",
+  "type": "module",
+  "main": "dist-electron/main.cjs",
+  "scripts": {
+    "build": "vp pack",
+    "dev": "vp pack && node scripts/dev.ts",
+    "dist:win": "vp run --filter @genta/ui build && vp pack && electron-builder --win --publish never",
+    "smoke": "node scripts/smoke.ts"
+  },
+  "devDependencies": {
+    "@types/node": "catalog:",
+    "effect": "catalog:",
+    "electron": "45.8.2",
+    "electron-builder": "26.16.1",
+    "vite-plus": "catalog:"
+  },
+  "productName": "Genta"
+}
