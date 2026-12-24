@@ -127,6 +127,7 @@ export class BellEngine extends Context.Service<
       let current:
         | { readonly minute: LocalMinute; readonly fiber: Fiber.Fiber<void, RecordError> }
         | undefined;
+      let warmedIn: LocalMinute | undefined;
 
       const look = Effect.gen(function* () {
         const ended = current?.fiber.pollUnsafe();
@@ -137,9 +138,12 @@ export class BellEngine extends Context.Service<
         if (waiting.length > 0 && current?.minute !== minute) {
           current = { minute, fiber: yield* startRinging(minute, current?.fiber) };
         }
-        if (bellNextMinute) {
-          yield* FiberHandle.run(warming, player.warm, { onlyIfMissing: true });
+        // Once a minute, because each call may open a window.
+        const warmIn = bellNextMinute ? minute : undefined;
+        if (warmIn !== undefined && warmIn !== warmedIn) {
+          yield* FiberHandle.run(warming, player.warm);
         }
+        warmedIn = warmIn;
         // Last, so a bell that could not be written shows in `health` and stops nothing.
         if (ended !== undefined) yield* ended;
       });

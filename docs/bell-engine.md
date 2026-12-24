@@ -43,16 +43,18 @@ Genta looks at the clock at every full minute, and at least every five seconds. 
 At each look, Genta does three things:
 
 1. **Catches up.** For each minute since the last look, up to the current one, it writes a `waiting` ring for every bell of the live week in that minute. It skips a minute that already has rings. It goes back 31 days at most, so the bells of a day when the computer was off are recorded as missed. The first run starts at the current minute.
-2. **Warms the player** when the next minute has a bell.
+2. **Warms the player** when the next minute has a bell. It does this once for each such minute, because each call may open a window.
 3. **Rings** each `waiting` ring of the current minute, in order. A bell cuts off a bell of another minute that is still playing.
 
 The look never waits for the player, so a player that hangs cannot stop the clock.
 
 The catch-up and its position are saved in one transaction. Genta reads the clock inside that transaction. An earlier reading could be older than a position that a publish has just saved, and Genta would take it for a clock that was set back.
 
-When the clock is behind the saved position, the clock was set back. Genta then deletes the `waiting` rings from the current minute on, and catches up again from the current minute. It keeps every minute in which a ring is no longer `waiting`, whole, and adds nothing to that minute. So a bell that rang does not ring again when its minute repeats, and a bell that was missed under the wrong clock gets its chance.
+When the clock is behind the saved position, the clock was set back. Genta then deletes the `waiting` rings from the current minute up to the saved position, and catches up again from the current minute. Rings after the saved position come from a time when the clock showed another date, so they stay. It keeps every minute in which a ring is no longer `waiting`, whole, and adds nothing to that minute. So a bell that rang does not ring again when its minute repeats, and a bell that was missed under the wrong clock gets its chance.
 
-One case is different. A computer with an empty battery starts years in the past, until someone or the internet corrects its clock. When the clock is more than 31 days behind the saved position, Genta deletes nothing and sets the old position aside. It follows the wrong clock from the current minute, because that clock is all it has. When the clock comes back to within 31 days of the old position, or passes it, Genta goes on from the old position. Without this rule, every such start would delete the missed bells of the past, and then fill the last 31 days with bells of the new week.
+One case is different. A computer with an empty battery starts years in the past, until someone or the internet corrects its clock. When the clock is more than 31 days behind the saved position, Genta keeps the whole record and sets the old position aside. It follows the wrong clock from the current minute, because that clock is all it has. When the clock comes back to within 31 days of the old position, or passes it, Genta goes on from the old position. Such a computer can start at the same wrong date every time. So when Genta reaches a minute that only has `waiting` rings from an earlier start, it replaces them with the bells of the live week.
+
+Without the 31-day rule, every such start would delete the missed bells of the past, and then fill the last 31 days with bells of the new week.
 
 A look that fails is logged and shown in `health`. The next look runs as usual. When a claim or the end of a bell cannot be written, the next look reports that failure as its own.
 
@@ -80,6 +82,7 @@ When a look finds that no bell is being rung, every `ringing` ring becomes `inte
 ## Limits
 
 - A bell that rang under a wrong date does not ring when that date really comes. The record shows it as `rang`, because rule 1 allows one ring per bell and date.
+- Genta sets aside one old position only. When the clock goes back by more than 31 days twice in a row, such as from 2026 to 2009 and then to 1999, the position in 2026 is lost. The return to 2026 can then add missed bells for minutes that had no bell at the time.
 - The second of two bells in a minute is missed when the first one plays past the end of the minute.
 
 ## Sound

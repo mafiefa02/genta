@@ -165,12 +165,14 @@ export class RingRecord extends Context.Service<
 
         if (now !== engine.position) {
           const wasSetBack = last !== null && now < last;
-          if (wasSetBack && !hasLeft) {
-            yield* sql`
-              DELETE FROM ring WHERE minute >= ${now} AND minute NOT IN (
-                SELECT minute FROM ring WHERE minute >= ${now} AND state <> 'waiting'
-              )`;
-          }
+          // Rings after `last` belong to a run of the clock under another date, and stay true. The
+          // current minute may hold rings of such a run too, and they may be from an old week.
+          const redoUntil = wasSetBack && !hasLeft ? last : now;
+          yield* sql`
+            DELETE FROM ring WHERE minute BETWEEN ${now} AND ${redoUntil} AND minute NOT IN (
+              SELECT minute FROM ring
+              WHERE minute BETWEEN ${now} AND ${redoUntil} AND state <> 'waiting'
+            )`;
 
           const oldest = shiftDays(now, -HISTORY_DAYS);
           const after =
