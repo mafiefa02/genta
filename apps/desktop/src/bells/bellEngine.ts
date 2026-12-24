@@ -3,11 +3,12 @@ import * as Context from "effect/Context";
 import * as DateTime from "effect/DateTime";
 import * as Duration from "effect/Duration";
 import * as Effect from "effect/Effect";
-import * as Fiber from "effect/Fiber";
+import type * as Fiber from "effect/Fiber";
 import * as FiberHandle from "effect/FiberHandle";
 import * as Layer from "effect/Layer";
 import * as Ref from "effect/Ref";
 import * as Result from "effect/Result";
+import * as Semaphore from "effect/Semaphore";
 
 import { LocalClock } from "./localClock.ts";
 import type { LocalMinute } from "./localTime.ts";
@@ -53,6 +54,10 @@ export class BellEngine extends Context.Service<
         }));
       });
 
+      // Failures of a ringing fiber that no look has reported yet. The fiber may end long before the
+      // next look, or another bell may take its place.
+      let unreported: ReadonlyArray<Cause.Cause<RecordError>> = [];
+
       // A bug in the player must end up on the ring, like any other reason for silence.
       const ready = (sound: Sound) =>
         player.ready(sound).pipe(
@@ -64,11 +69,13 @@ export class BellEngine extends Context.Service<
         ready(sound).pipe(
           Effect.map(({ play }) => ({ play, problem: null })),
           Effect.catchTags({
-            SoundUnplayable: () =>
-              Effect.map(ready(null), ({ play }) => ({
-                play,
-                problem: PROBLEMS.SoundUnplayable,
-              })),
+            SoundUnplayable: (error) =>
+              sound === null
+                ? Effect.fail(error)
+                : Effect.map(ready(null), ({ play }) => ({
+                    play,
+                    problem: PROBLEMS.SoundUnplayable,
+                  })),
           }),
         );
 
@@ -110,17 +117,18 @@ export class BellEngine extends Context.Service<
       });
 
       const bells = yield* FiberHandle.make();
-      // The new fiber waits for the old sound to stop, and the look does not. So a player that hangs
-      // cannot stop the clock.
-      const startRinging = (
-        minute: LocalMinute,
-        before: Fiber.Fiber<unknown, unknown> | undefined,
-      ) =>
+      const speaker = yield* Semaphore.make(1);
+      // The new fiber waits until every older sound has stopped, and the look does not. So a player
+      // that hangs cannot stop the clock.
+      const startRinging = (minute: LocalMinute) =>
         FiberHandle.run(
           bells,
-          Effect.andThen(
-            before === undefined ? Effect.void : Fiber.await(before),
-            ringMinute(minute),
+          speaker.withPermit(ringMinute(minute)).pipe(
+            Effect.onError((cause) =>
+              Effect.sync(() => {
+                if (!Cause.hasInterruptsOnly(cause)) unreported = [...unreported, cause];
+              }),
+            ),
           ),
         );
       const warming = yield* FiberHandle.make();
@@ -130,28 +138,33 @@ export class BellEngine extends Context.Service<
       let warmedIn: LocalMinute | undefined;
 
       const look = Effect.gen(function* () {
-        const ended = current?.fiber.pollUnsafe();
-        if (ended !== undefined) current = undefined;
+        // The last fiber ends after all older ones, so no bell is being rung when it is done.
+        if (current?.fiber.pollUnsafe() !== undefined) current = undefined;
         if (current === undefined) yield* record.interruptRinging;
 
         const { minute, waiting, bellNextMinute } = yield* record.catchUp;
         if (waiting.length > 0 && current?.minute !== minute) {
-          current = { minute, fiber: yield* startRinging(minute, current?.fiber) };
+          current = { minute, fiber: yield* startRinging(minute) };
         }
         // Once a minute, because each call may open a window.
         const warmIn = bellNextMinute ? minute : undefined;
         if (warmIn !== undefined && warmIn !== warmedIn) {
-          yield* FiberHandle.run(warming, player.warm);
+          yield* FiberHandle.run(
+            warming,
+            Effect.catchDefect(player.warm, (defect) => Effect.logWarning(defect)),
+          );
         }
         warmedIn = warmIn;
-        // Last, so a bell that could not be written shows in `health` and stops nothing.
-        if (ended !== undefined) yield* ended;
       });
 
       yield* look.pipe(
-        Effect.matchCauseEffect({
-          onFailure: reportFailure,
-          onSuccess: () => Ref.set(health, { _tag: "Working" }),
+        Effect.matchCause({ onFailure: (cause) => [cause], onSuccess: () => [] }),
+        Effect.flatMap((failed) => {
+          const causes = [...unreported, ...failed];
+          unreported = [];
+          return causes.length === 0
+            ? Ref.set(health, { _tag: "Working" })
+            : reportFailure(Cause.fromReasons(causes.flatMap(({ reasons }) => reasons)));
         }),
         Effect.andThen(clock.untilNextMinute),
         Effect.flatMap((untilNextMinute) =>
