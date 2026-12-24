@@ -1,0 +1,496 @@
+----------------------------- MODULE BellEngine -----------------------------
+(***************************************************************************)
+(* The bell engine in apps/desktop/src/bells, checked against the rules in *)
+(* docs/plan.md. docs/bell-engine.md describes the design.                 *)
+(* .claude/skills/verify-bell-engine/SKILL.md maps each action to the code *)
+(* that it stands for.                                                     *)
+(*                                                                         *)
+(* A minute is a number, and later minutes are larger numbers. It stands   *)
+(* for a date and a wall-clock time, so the same time on two days is two   *)
+(* minutes, and a week is a set of bells for each minute.                  *)
+(*                                                                         *)
+(* The computer has two clocks here. `clock` is what Windows shows, and    *)
+(* it is all that Genta can see. `real` is the true time. No action of     *)
+(* Genta reads it. Only the rules do.                                      *)
+(*                                                                         *)
+(* Sleep has no action of its own. A computer that sleeps, a computer that *)
+(* is off, and a slow Genta are all the same thing here: the clock moves   *)
+(* several times and Genta takes no step.                                  *)
+(*                                                                         *)
+(* The three change switches are proposals that close the holes. With all  *)
+(* three FALSE, this is the engine as built. `Bug` breaks it on purpose,   *)
+(* to show that each rule can fail.                                        *)
+(***************************************************************************)
+EXTENDS Integers, FiniteSets
+
+CONSTANTS
+    Minutes,            \* how many minutes there are
+    Bells,              \* bell numbers
+    Weeks,              \* the weeks that can go live
+    Start,              \* the minute of the first look
+    Limit,              \* how far a catch-up reaches. It stands for HISTORY_DAYS, 31 days.
+    MaxClockSets,       \* how often somebody sets the clock, to any minute
+    MaxCrashes,         \* how often Genta dies and starts again
+    MaxPublishes,       \* how often a week goes live
+    HasRealTime,        \* TRUE: follow the true time, for the rules that need it
+    OnlyFarBack,        \* TRUE: the clock is only ever set right, or back by more than Limit
+    CountUnseenSetBack, \* TRUE: ask more of Genta than it can see. See Tick.
+    HasDraft,           \* TRUE: a week is saved first, and publish copies what was saved
+    WithdrawNotDelete,  \* change 1: a clock set back withdraws rings and deletes none
+    RecordBesideClaimed,\* change 2: record a new bell in a minute that already rang
+    GoOnFromEither,     \* change 3: every far jump sets a position aside. It needs change 1.
+    Bug                 \* "none", or the name of one deliberate bug
+
+Minute == 0..(Minutes - 1)
+NoMinute == -1
+
+VARIABLES
+    \* The world
+    clock, real, speaker,
+    \* On disk: the saved schedule, the `engine` row, and the `ring` table
+    draft, live, position, returnTo, ring,
+    \* In memory: the minute of the last look, and the bell that Genta is working on
+    minute, ringer,
+    \* Kept for the rules only. Genta never reads them.
+    published,  \* the last week that the user published
+    unseen,     \* minutes that the clock reached since the last look
+    unseenTrue, \* those of them that the clock showed at their true time
+    leftOut,    \* minutes that the last looks left out, because they were more than Limit ago
+    reached,    \* the minutes that Genta caught up with
+    due,        \* minute -> the bells that were due, by the clock
+    trueMinutes,\* the minutes that Genta caught up with and the clock showed at their true time
+    trulyDue,   \* minute -> the bells that were due in such a minute
+    sounded,    \* the rings that made a sound
+    twice,      \* TRUE once a ring made a second sound
+    wrongBell,  \* TRUE once Genta claimed a bell that was not due
+    early,      \* the rings that made their sound before their true minute
+    \* Counts that keep the model finite
+    clockSets, crashes, publishes
+
+disk   == <<draft, live, position, returnTo, ring>>
+memory == <<minute, ringer>>
+duties == <<unseen, unseenTrue, leftOut, reached, due, trueMinutes, trulyDue>>
+sounds == <<sounded, twice, early>>
+ghosts == <<published, duties, sounds, wrongBell>>
+counts == <<clockSets, crashes, publishes>>
+vars   == <<clock, real, speaker, disk, memory, ghosts, counts>>
+
+\* "none" means that the table has no row. "missed" exists only in a deliberate bug.
+Claimed == {"ringing", "rang", "interrupted", "failed"}
+
+Idle == [step |-> "idle", minute |-> NoMinute, bell |-> 0]
+
+\* A minute in which a ring is no longer `waiting`. The design keeps it whole.
+IsKept(rows, m) == \E b \in Bells : rows[m][b] \in Claimed
+
+(***************************************************************************)
+(* Catching up: `catchUp` in ringRecord.ts, one transaction at the minute  *)
+(* `now`                                                                   *)
+(***************************************************************************)
+
+HasReturned(now) == returnTo # NoMinute /\ returnTo - Limit <= now
+
+\* `last` in the code: the position that the catch-up goes on from.
+Last(now) == IF HasReturned(now) THEN returnTo ELSE position
+
+HasLeft(now) == now < Last(now) - Limit /\ Bug # "farBackDeletes"
+
+\* Change 3. A jump of more than Limit, either way, sets the old position aside. A later one that
+\* lands near that position, or passes it, goes on from it.
+JumpedFar(now) == now < position - Limit \/ position + Limit < now
+JumpedBackTo(now) ==
+    /\ JumpedFar(now)
+    /\ returnTo # NoMinute
+    /\ returnTo <= now + Limit
+    /\ position < now => position < returnTo
+
+Lowest(a, b) == IF a < b THEN a ELSE b
+Highest(a, b) == IF a < b THEN b ELSE a
+
+\* The catch-up covers the minutes after this one, up to `now`.
+After(now) ==
+    LET last == IF GoOnFromEither
+                  THEN IF JumpedBackTo(now) THEN returnTo ELSE position
+                  ELSE Last(now)
+        \* A clock that was set back repeats the current minute.
+        most == IF now < last \/ (GoOnFromEither /\ now < position) THEN now - 1 ELSE now
+    IN  IF Bug = "noCatchUp" THEN now - 1
+        ELSE Highest(Lowest(last, most), now - Limit)
+
+\* The position that is set aside until the clock returns to it.
+ReturnTo(now) ==
+    IF GoOnFromEither
+      THEN IF JumpedBackTo(now) THEN NoMinute
+           ELSE IF JumpedFar(now) THEN position
+           ELSE returnTo
+    ELSE IF HasLeft(now) THEN Last(now)
+    ELSE IF HasReturned(now) THEN NoMinute
+    ELSE returnTo
+
+\* The last minute whose `waiting` rings the catch-up takes away, `redoUntil` in the code.
+RedoUntil(now) ==
+    IF WithdrawNotDelete THEN (IF now < position THEN Minutes ELSE now - 1)
+    ELSE IF now < Last(now) /\ ~HasLeft(now) THEN Last(now)
+    ELSE now
+
+\* The rings that stay, before the catch-up adds any.
+RowsLeft(now) ==
+    [m \in Minute |-> [b \in Bells |->
+        IF m < now \/ RedoUntil(now) < m THEN ring[m][b]
+        ELSE IF Bug = "setBackDeletesRang" /\ now < position THEN "none"
+        ELSE IF ring[m][b] # "waiting" THEN ring[m][b]
+        ELSE IF WithdrawNotDelete THEN "withdrawn"
+        ELSE IF IsKept(ring, m) THEN "waiting"
+        ELSE "none"]]
+
+\* One minute that the clock reached, under a week.
+Reach(rows, m, week) ==
+    [b \in Bells |->
+        IF b \notin week[m] THEN rows[m][b]
+        ELSE IF IsKept(rows, m)
+            THEN IF RecordBesideClaimed /\ rows[m][b] = "none" THEN "withdrawn" ELSE rows[m][b]
+        \* A minute that already has rings is skipped.
+        ELSE IF \E other \in Bells : rows[m][other] \notin {"none", "withdrawn"} THEN rows[m][b]
+        ELSE "waiting"]
+
+CaughtUp(now) ==
+    LET rows  == RowsLeft(now)
+        after == [m \in Minute |->
+                    IF After(now) < m /\ m <= now THEN Reach(rows, m, live) ELSE rows[m]]
+    IN  IF now = position THEN ring
+        ELSE IF Bug # "missedIsStored" THEN after
+        ELSE [m \in Minute |-> [b \in Bells |->
+                IF m < now /\ after[m][b] = "waiting" THEN "missed" ELSE after[m][b]]]
+
+CatchUp(now) ==
+    /\ position' = now
+    /\ returnTo' = IF now = position THEN returnTo ELSE ReturnTo(now)
+
+(***************************************************************************)
+(* The world                                                               *)
+(***************************************************************************)
+
+\* The clock shows `to`, after it passed the minutes in `passed`. A minute that the clock left again
+\* before Genta looked does not count, unless CountUnseenSetBack asks for it. Nor does the minute
+\* that Genta has already caught up with, and goes on from.
+ClockMoves(to, passed, truth) ==
+    LET begins == CountUnseenSetBack \/ (position < to /\ to # returnTo)
+        stay   == IF CountUnseenSetBack THEN Minute ELSE 0..to
+        fresh  == IF begins THEN {to} ELSE {}
+    IN  /\ clock' = to
+        /\ real' = truth
+        /\ unseen' = (unseen \cap stay) \cup passed \cup fresh
+        /\ unseenTrue' = IF HasRealTime
+                           THEN (unseenTrue \cap stay) \cup (IF to = truth THEN fresh ELSE {})
+                           ELSE unseenTrue
+        /\ UNCHANGED <<leftOut, reached, due, trueMinutes, trulyDue>>
+
+\* A minute goes by. Several in a row, with no step of Genta between them, are a sleep.
+Tick ==
+    /\ clock + 1 \in Minute
+    /\ real + 1 \in Minute
+    \* An empty battery leaves the clock years behind, so it never runs up to the old position.
+    /\ OnlyFarBack /\ clock # real => clock + 1 < Start - Limit
+    /\ ClockMoves(clock + 1, {}, IF HasRealTime THEN real + 1 ELSE real)
+    /\ UNCHANGED <<speaker, disk, memory, published, sounds, wrongBell, counts>>
+
+\* Somebody, Windows, or an empty clock battery sets the clock, wrongly or rightly. Of the minutes
+\* that a jump forward passes, only those that the clock never reached before count.
+SetClock ==
+    /\ clockSets < MaxClockSets
+    /\ clockSets' = clockSets + 1
+    /\ \E to \in Minute \ {clock} :
+         /\ OnlyFarBack => to = real \/ to < Start - Limit
+         /\ ClockMoves(to, {m \in Minute \ reached : /\ clock < m /\ m < to
+                                                     /\ CountUnseenSetBack \/ position < m}, real)
+    /\ UNCHANGED <<speaker, disk, memory, published, sounds, wrongBell, crashes, publishes>>
+
+\* At a look or a publish, the bells of the published week become due in the minutes that count.
+BecomeDue ==
+    LET \* After a far jump back, the minutes that were too long ago may be recent again.
+        again   == IF clock < position - Limit THEN {m \in leftOut : m <= clock} ELSE {}
+        counted == unseen \cup again \cup (IF clock < position THEN {clock} ELSE {})
+        minutes == {m \in counted : clock - Limit < m}
+        truly   == {m \in unseenTrue : clock - Limit < m}
+                     \cup (IF HasRealTime /\ clock < position /\ clock = real THEN {clock} ELSE {})
+    IN  /\ unseen' = {}
+        /\ unseenTrue' = {}
+        /\ leftOut' = (IF clock < position THEN {} ELSE leftOut) \cup (counted \ minutes)
+        /\ reached' = reached \cup minutes
+        /\ due' = [m \in Minute |-> IF m \in minutes THEN published[m] ELSE due[m]]
+        /\ trueMinutes' = trueMinutes \cup truly
+        /\ trulyDue' = [m \in Minute |->
+                         IF m \in truly THEN trulyDue[m] \cup published[m] ELSE trulyDue[m]]
+
+SpeakerChanges ==
+    /\ speaker' = ~speaker
+    /\ UNCHANGED <<clock, real, disk, memory, ghosts, counts>>
+
+\* Genta dies at any step and starts again. Minutes that pass before the first look are ticks
+\* after this step.
+CrashAndRestart ==
+    /\ crashes < MaxCrashes
+    /\ crashes' = crashes + 1
+    /\ minute' = NoMinute
+    /\ ringer' = Idle
+    /\ ring' = IF Bug # "claimNotFlushed" THEN ring
+               ELSE [m \in Minute |-> [b \in Bells |->
+                       IF ring[m][b] = "ringing" THEN "waiting" ELSE ring[m][b]]]
+    /\ UNCHANGED <<clock, real, speaker, draft, live, position, returnTo, ghosts, clockSets,
+                   publishes>>
+
+(***************************************************************************)
+(* The user                                                                *)
+(***************************************************************************)
+
+SaveDraft ==
+    /\ HasDraft
+    /\ \E week \in Weeks \ {draft} :
+         /\ draft' = week
+         /\ live' = IF Bug = "saveGoesLive" THEN week ELSE live
+    /\ UNCHANGED <<clock, real, speaker, position, returnTo, ring, memory, ghosts, counts>>
+
+\* One transaction: catch up under the old week, then replace the week.
+Publish ==
+    /\ publishes < MaxPublishes
+    /\ publishes' = publishes + 1
+    /\ \E week \in Weeks \ {live} :
+         /\ HasDraft => week = draft
+         /\ live' = week
+         /\ published' = week
+         /\ draft' = week
+    /\ IF Bug = "publishWithoutCatchUp"
+         THEN UNCHANGED <<position, returnTo, ring>>
+         ELSE ring' = CaughtUp(clock) /\ CatchUp(clock)
+    /\ BecomeDue
+    /\ UNCHANGED <<clock, real, speaker, memory, sounds, wrongBell, clockSets, crashes>>
+
+(***************************************************************************)
+(* The loop                                                                *)
+(***************************************************************************)
+
+\* When no bell is being rung, every `ringing` ring is one that a crash or a failed write left.
+WithoutLeftovers(rows) ==
+    IF ringer.step # "idle" THEN rows
+    ELSE [m \in Minute |-> [b \in Bells |->
+            IF rows[m][b] = "ringing" THEN "interrupted" ELSE rows[m][b]]]
+
+LookAt(now) ==
+    /\ ring' = WithoutLeftovers(CaughtUp(now))
+    /\ CatchUp(now)
+    /\ minute' = now
+    /\ BecomeDue
+    /\ UNCHANGED <<clock, real, speaker, draft, live, ringer, published, sounds, wrongBell, counts>>
+
+Look ==
+    \/ LookAt(clock)
+    \* The bug: the clock was read before a publish that lands ahead of the catch-up.
+    \/ Bug = "clockReadTooEarly" /\ clock - 1 \in Minute /\ LookAt(clock - 1)
+
+\* A `waiting` ring of the minute of the last look gets its turn. That cuts off a bell of another
+\* minute. The code goes through the rings in order, and here the order is free.
+Pick ==
+    /\ minute # NoMinute
+    /\ ringer.step = "idle" \/ ringer.minute # minute
+    /\ \E b \in Bells :
+         /\ ring[minute][b] = "waiting"
+         /\ ringer' = [step |-> "ready", minute |-> minute, bell |-> b]
+    /\ ring' = IF ringer.step \notin {"claimed", "playing"} THEN ring
+               ELSE [ring EXCEPT ![ringer.minute][ringer.bell] = "interrupted"]
+    /\ UNCHANGED <<clock, real, speaker, draft, live, position, returnTo, minute, ghosts, counts>>
+
+(***************************************************************************)
+(* Ringing one bell                                                        *)
+(***************************************************************************)
+
+Sound(m, b) ==
+    /\ sounded' = sounded \cup {<<m, b>>}
+    /\ twice' = (twice \/ <<m, b>> \in sounded)
+    /\ early' = IF HasRealTime /\ real < m THEN early \cup {<<m, b>>} ELSE early
+
+\* The player's `ready` succeeds, and the clock still shows the minute.
+Ready ==
+    /\ ringer.step = "ready"
+    /\ speaker
+    /\ clock = ringer.minute
+    /\ IF Bug = "soundBeforeClaim"
+         THEN /\ ringer' = [ringer EXCEPT !.step = "playing"]
+              /\ Sound(ringer.minute, ringer.bell)
+         ELSE /\ ringer' = [ringer EXCEPT !.step = "claim"]
+              /\ UNCHANGED sounds
+    /\ UNCHANGED <<clock, real, speaker, disk, minute, published, duties, wrongBell, counts>>
+
+\* Nothing can play, or the minute is over. The ring stays `waiting` and the turn ends.
+LeaveWaiting ==
+    /\ ringer.step = "ready"
+    /\ ~speaker \/ clock # ringer.minute
+    /\ ringer' = Idle
+    /\ UNCHANGED <<clock, real, speaker, disk, minute, ghosts, counts>>
+
+\* One UPDATE from `waiting` to `ringing`. When it changes no row, the bell stays silent.
+Claim ==
+    /\ ringer.step = "claim"
+    /\ LET m == ringer.minute
+           b == ringer.bell
+       IN IF ring[m][b] = "waiting" \/ Bug = "claimUnchecked"
+            THEN /\ ring' = [ring EXCEPT ![m][b] = "ringing"]
+                 /\ ringer' = [ringer EXCEPT !.step = "claimed"]
+                 /\ wrongBell' = (wrongBell \/ b \notin due[m])
+            ELSE /\ ringer' = Idle
+                 /\ UNCHANGED <<ring, wrongBell>>
+    /\ UNCHANGED <<clock, real, speaker, draft, live, position, returnTo, minute, published, duties,
+                   sounds, counts>>
+
+Finish(state) ==
+    /\ ring' = [ring EXCEPT ![ringer.minute][ringer.bell] = state]
+    /\ ringer' = Idle
+
+Play ==
+    /\ ringer.step = "claimed"
+    /\ IF speaker
+         THEN /\ Sound(ringer.minute, ringer.bell)
+              /\ ringer' = [ringer EXCEPT !.step = "playing"]
+              /\ UNCHANGED ring
+         ELSE /\ Finish("failed")
+              /\ UNCHANGED sounds
+    /\ UNCHANGED <<clock, real, speaker, draft, live, position, returnTo, minute, published, duties,
+                   wrongBell, counts>>
+
+\* The sound ends. When its end cannot be written, the row still says `ringing`.
+PlayEnds ==
+    /\ ringer.step = "playing"
+    /\ \E state \in {IF speaker THEN "rang" ELSE "failed", "ringing"} : Finish(state)
+    /\ UNCHANGED <<clock, real, speaker, draft, live, position, returnTo, minute, ghosts, counts>>
+
+(***************************************************************************)
+
+Init ==
+    \* Genta has just looked at the clock for the first time.
+    /\ clock = Start /\ real = Start /\ position = Start /\ minute = Start
+    /\ returnTo = NoMinute
+    /\ speaker \in BOOLEAN
+    /\ live \in Weeks /\ draft = live /\ published = live
+    /\ ring = [m \in Minute |-> [b \in Bells |->
+                IF m = Start /\ b \in live[m] THEN "waiting" ELSE "none"]]
+    /\ ringer = Idle
+    /\ unseen = {} /\ unseenTrue = {} /\ leftOut = {}
+    \* The time before the first look counts as over.
+    /\ reached = 0..Start
+    /\ due = [m \in Minute |-> IF m = Start THEN live[m] ELSE {}]
+    /\ trueMinutes = IF HasRealTime THEN {Start} ELSE {}
+    /\ trulyDue = IF HasRealTime THEN due ELSE [m \in Minute |-> {}]
+    /\ sounded = {} /\ early = {}
+    /\ twice = FALSE /\ wrongBell = FALSE
+    /\ clockSets = 0 /\ crashes = 0 /\ publishes = 0
+
+Next ==
+    \/ Tick \/ SetClock \/ SpeakerChanges \/ CrashAndRestart
+    \/ SaveDraft \/ Publish
+    \/ Look \/ Pick \/ Ready \/ LeaveWaiting \/ Claim \/ Play \/ PlayEnds
+
+\* Two states that differ only in what no later step reads count as one state for TLC. How a
+\* claimed ring ended is never read again. The speaker is read only while a bell needs it, and it
+\* can change at any time.
+View ==
+    <<clock, real, draft, live, position, returnTo, memory, ghosts, counts,
+      speaker \/ ringer.step \in {"idle", "claim"},
+      [m \in Minute |-> [b \in Bells |->
+          IF ring[m][b] \in {"rang", "interrupted", "failed"} THEN "over" ELSE ring[m][b]]]>>
+
+Spec == Init /\ [][Next]_vars
+
+(***************************************************************************)
+(* Rule 1. A bell never rings twice.                                       *)
+(***************************************************************************)
+
+NeverTwice == ~twice
+
+\* No sound starts before its claim is on disk.
+ClaimedBeforeSound ==
+    ringer.step = "playing" => ring[ringer.minute][ringer.bell] = "ringing"
+
+(***************************************************************************)
+(* Rule 2. A bell that did not ring is recorded.                           *)
+(*                                                                         *)
+(* The rules speak about the moments when Genta has caught up with the     *)
+(* clock. Between a minute and the next look, the record may be behind.    *)
+(***************************************************************************)
+
+HasCaughtUp == position = clock
+
+\* By the clock. A bell was due when the clock last reached its minute, if the bell was then in
+\* the published week, and the minute was in the last 31 days when Genta next looked. Each due bell
+\* has a row, whatever happened to it.
+Recorded ==
+    HasCaughtUp =>
+        \A m \in Minute : (clock - Limit < m /\ m <= clock) =>
+            \A b \in due[m] : ring[m][b] # "none"
+
+\* By the true time. A bell was truly due when the clock showed its minute at the true time, and
+\* the bell was in the published week. Once the clock is right, each of those bells has a row,
+\* even when the clock was wrong in between.
+NothingForgotten ==
+    (HasCaughtUp /\ clock = real) =>
+        \A m \in Minute : m <= real =>
+            \A b \in trulyDue[m] : ring[m][b] # "none"
+
+\* The other way round. For a minute that Genta saw at its true time, the record names no bell that
+\* was not due.
+NothingInvented ==
+    (HasCaughtUp /\ clock = real) =>
+        \A m \in trueMinutes : \A b \in Bells :
+            (m <= real /\ ring[m][b] # "none") => b \in trulyDue[m]
+
+\* A due bell whose minute is on the clock can still ring, unless its minute already rang.
+GetsItsChance ==
+    (HasCaughtUp /\ ~IsKept(ring, clock)) =>
+        \A b \in due[clock] : ring[clock][b] = "waiting"
+
+\* Not promised by the design. A ring that says `rang` made its sound in its true minute or later.
+RangOnItsDay ==
+    (HasCaughtUp /\ clock = real) =>
+        \A m \in Minute : \A b \in trulyDue[m] :
+            ring[m][b] = "rang" => <<m, b>> \notin early
+
+(***************************************************************************)
+(* Rule 3. Editing changes nothing that rings until the user publishes.    *)
+(***************************************************************************)
+
+\* Genta claims a bell only when the bell was due, by the clock and the published week.
+OnlyPublishedBellsRing == ~wrongBell
+
+(***************************************************************************)
+(* Not rules. Each config `can-*` expects one to break, which proves that  *)
+(* the model reaches the interesting cases at all.                         *)
+(***************************************************************************)
+
+NeverBothBellsRing ==
+    ~\E m \in Minute : \A b \in Bells : ring[m][b] = "rang"
+
+\* The clock went past a minute, came back, and then the bell of that minute rang.
+NeverRingsAfterCorrection ==
+    ~\E m \in Minute, b \in Bells :
+        /\ ring[m][b] = "rang" /\ m = clock /\ m = position
+        /\ \E later \in reached : later > m /\ due[later] # {}
+
+(***************************************************************************)
+(* Weeks for the configs.                                                  *)
+(***************************************************************************)
+
+EveryWeek == [Minute -> SUBSET Bells]
+
+\* The weeks with one ring at most.
+SparseWeeks == {week \in EveryWeek : Cardinality({<<m, b>> \in Minute \X Bells : b \in week[m]}) <= 1}
+
+Week(rings) == [m \in Minute |-> {b \in Bells : <<m, b>> \in rings}]
+
+\* Two bells share a minute. Then one of them is taken out, moved, or joined by another.
+SomeWeeks == {
+    Week({<<1, 1>>, <<1, 2>>, <<3, 1>>}),
+    Week({<<1, 2>>, <<2, 1>>, <<3, 2>>}),
+    Week({<<2, 1>>, <<2, 2>>, <<3, 1>>, <<3, 2>>})}
+
+TwoWeeks == {
+    Week({<<1, 1>>, <<1, 2>>, <<2, 1>>}),
+    Week({<<1, 2>>, <<2, 1>>, <<2, 2>>})}
+=============================================================================
