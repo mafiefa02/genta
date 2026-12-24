@@ -1,0 +1,66 @@
+import * as SqliteClient from "@effect/sql-sqlite-node/SqliteClient";
+import * as SqliteMigrator from "@effect/sql-sqlite-node/SqliteMigrator";
+import * as Effect from "effect/Effect";
+import * as Layer from "effect/Layer";
+import * as SqlClient from "effect/sql/SqlClient";
+
+const NO_BELLS =
+  '{"monday":[],"tuesday":[],"wednesday":[],"thursday":[],"friday":[],"saturday":[],"sunday":[]}';
+
+const createTables = Effect.gen(function* () {
+  const sql = yield* SqlClient.SqlClient;
+  yield* sql`
+    CREATE TABLE day_plan (
+      id TEXT PRIMARY KEY,
+      name TEXT NOT NULL,
+      bells TEXT NOT NULL
+    ) STRICT`;
+  yield* sql`
+    CREATE TABLE schedule (
+      id TEXT PRIMARY KEY,
+      name TEXT NOT NULL,
+      monday TEXT REFERENCES day_plan (id),
+      tuesday TEXT REFERENCES day_plan (id),
+      wednesday TEXT REFERENCES day_plan (id),
+      thursday TEXT REFERENCES day_plan (id),
+      friday TEXT REFERENCES day_plan (id),
+      saturday TEXT REFERENCES day_plan (id),
+      sunday TEXT REFERENCES day_plan (id)
+    ) STRICT`;
+  yield* sql`
+    CREATE TABLE engine (
+      id INTEGER PRIMARY KEY CHECK (id = 1),
+      live_week TEXT NOT NULL,
+      position TEXT,
+      return_to TEXT
+    ) STRICT`;
+  yield* sql`INSERT INTO engine (id, live_week) VALUES (1, ${NO_BELLS})`;
+  // AUTOINCREMENT, because a clock change deletes rings, and a bell that still waits for a speaker
+  // must not claim a new ring that got the old number.
+  yield* sql`
+    CREATE TABLE ring (
+      id INTEGER PRIMARY KEY AUTOINCREMENT,
+      minute TEXT NOT NULL,
+      name TEXT NOT NULL,
+      sound TEXT,
+      state TEXT NOT NULL DEFAULT 'waiting',
+      problem TEXT
+    ) STRICT`;
+  yield* sql`CREATE INDEX ring_minute ON ring (minute)`;
+  // Genta looks for these every few seconds, and the table only grows.
+  yield* sql`CREATE INDEX ring_ringing ON ring (id) WHERE state = 'ringing'`;
+});
+
+const migrations = SqliteMigrator.layer({
+  loader: SqliteMigrator.fromRecord({ "0001_create_tables": createTables }),
+});
+
+// A claim must survive a power cut, or the bell could ring again after the restart.
+const waitForDisk = Layer.effectDiscard(
+  Effect.flatMap(SqlClient.SqlClient, (sql) => sql`PRAGMA synchronous = FULL`),
+);
+
+export const layerDatabase = (filename: string) =>
+  Layer.mergeAll(migrations, waitForDisk).pipe(
+    Layer.provideMerge(SqliteClient.layer({ filename })),
+  );

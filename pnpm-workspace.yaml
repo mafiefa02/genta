@@ -8,6 +8,7 @@ allowBuilds:
 
 catalog:
   "@effect/platform-node": 4.2.2
+  "@effect/sql-sqlite-node": 4.2.2
   "@effect/vitest": 4.2.2
   "@tailwindcss/vite": 4.3.5
   # Electron 45 runs Node 24.
