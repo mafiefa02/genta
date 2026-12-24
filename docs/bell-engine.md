@@ -73,7 +73,9 @@ So a bell that rang does not ring again when its minute repeats, and a bell that
 
 A computer with an empty battery starts years in the past, often at the same date every time, until someone or the internet corrects its clock. Somebody can also set a wrong year. So when the clock jumps by more than 31 days from the saved position, in either direction, Genta sets the old position aside. It follows the new clock, because that clock is all it has.
 
-A later jump of more than 31 days can bring the clock back to within 31 days of the position that was set aside, or past it. Genta then goes on from that position, as if the clock had never left. Without this rule, it would fill the last 31 days with bells of the live week, or miss the bells that passed while the clock was wrong.
+A later jump of more than 31 days can bring the clock back to within 31 days of the position that was set aside, or past it. A wrong date is also corrected in shorter steps, or after the computer was off for some days. So a clock that is set back by 31 days or less counts as a return too, when the position that was set aside is earlier than the saved position and at most 31 days away from the new time.
+
+In both cases, Genta goes on from the position that was set aside, as if the clock had never left. Without this rule, it would fill the last 31 days with bells of the live week, or miss the bells that passed while the clock was wrong.
 
 ## Ringing one bell
 
@@ -100,6 +102,8 @@ When a look finds that no bell is being rung, every `ringing` ring becomes `inte
 
 - A bell that rang under a wrong date does not ring when that date really comes. The record shows it as `rang`, because rule 1 allows one ring per bell and date.
 - Genta sets aside one old position only. When the clock jumps by more than 31 days twice, such as from 2026 to 2009 and then to 1999, the position in 2026 is lost. A jump from 2009 to 2099 uses it up too, because it passes 2026. After the return to 2026, the record can then show missed bells for minutes that had no bell at the time, or lack bells that were missed while the clock was wrong.
+- Genta cannot tell a computer that was off for more than 31 days from a clock that jumped. So a long holiday can be the first of the two jumps. When the clock is set back after a holiday and a publish, days that are already recorded can show missed bells of the new week, at times that had no bell.
+- Some bells between the true position and a corrected clock are not recorded in two cases. The first is a computer that was off for more than 31 days and started with a wrong date. The second is a wrong date that is corrected in steps, when the first step is longer than 31 days and still lands far from the old position.
 - After a clock change and a publish, a bell that staff took out of the week can show as missed. A bell whose name or sound changed counts as another bell, so the old one can show as missed beside the new one.
 - When the clock jumps by more than 31 days and returns within the minute of a bell that still waits, the bell is recorded as missed. It does not ring in the rest of that minute.
 - The second of two bells in a minute is missed when the first one plays past the end of the minute.
