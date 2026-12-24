@@ -26,5 +26,4 @@ Genta is a school bell app for Windows. Read [docs/plan.md](docs/plan.md) for th
 
 ## Memory
 
-- Genta must stay light on an old computer. CI starts the installed app on Windows and fails when its memory passes the budget in `apps/desktop/scripts/smoke.ts`.
-- Before you add a dependency or a process, measure it with that script.
+Genta runs all day on old computers, so prefer the lighter of two equally good designs. CI reports the memory of the installed app on Windows, and there is no limit to pass. Never trade correctness or clear code for a smaller number. When memory grows, say so in the PR and say why.

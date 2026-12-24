@@ -7,18 +7,17 @@ Genta rings a school's bells from an ordinary Windows computer. Staff set it up 
 1. A bell never rings twice.
 2. A bell that did not ring is recorded, and the app shows it.
 3. Editing never changes what rings today until the user makes it live.
-4. Genta stays light. It has to run beside other programs on an old computer.
 
 ## Decisions
 
-| Topic     | Decision                                                                      | Why                                                                                                                         |
-| --------- | ----------------------------------------------------------------------------- | --------------------------------------------------------------------------------------------------------------------------- |
-| Platform  | Windows 10 or later, 64-bit                                                   | Electron has no build for older or 32-bit Windows. macOS is for development only.                                           |
-| App       | Electron, Effect 4, and Effect UI. No React.                                  | One language for the whole app. Effect UI is experimental, so its version is pinned and no bell logic lives in the screens. |
-| Old Genta | No upgrade path and no data import                                            | Nobody uses version 1.                                                                                                      |
-| Time      | A bell is a local wall-clock time, such as `06:45`, and a day is a local date | Version 1 stored UTC times with local weekdays, so bells before 07:00 WIB rang a day late.                                  |
-| Memory    | Closing the window destroys it                                                | The renderer process ends, and only the tray and the bell engine stay.                                                      |
-| Language  | The app is in Indonesian                                                      | Its users are Indonesian school staff.                                                                                      |
+| Topic     | Decision                                                                        | Why                                                                                                                           |
+| --------- | ------------------------------------------------------------------------------- | ----------------------------------------------------------------------------------------------------------------------------- |
+| Platform  | Windows 10 or later, 64-bit                                                     | Electron has no build for older or 32-bit Windows. macOS is for development only.                                             |
+| App       | Electron, Effect 4, and Effect UI. No React.                                    | One language for the whole app. Effect UI is experimental, so its version is pinned and no bell logic lives in the screens.   |
+| Old Genta | No upgrade path and no data import                                              | Nobody uses version 1.                                                                                                        |
+| Time      | A bell is a local wall-clock time, such as `06:45`, and a day is a local date   | Version 1 stored UTC times with local weekdays, so bells before 07:00 WIB rang a day late.                                    |
+| Memory    | Closing the window destroys it. CI reports memory on Windows and sets no limit. | Genta runs beside other programs on old computers, so growth should be seen. A limit would reward workarounds over good code. |
+| Language  | The app is in Indonesian                                                        | Its users are Indonesian school staff.                                                                                        |
 
 ## Model
 

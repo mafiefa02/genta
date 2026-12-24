@@ -12,9 +12,6 @@ import * as NodeUtil from "node:util";
 
 import { electronExecutable } from "./electronExecutable.ts";
 
-// Private bytes of the whole process tree. The first run in CI measured 92 and 64.
-const WINDOWS_BUDGET_MB = { window: 150, tray: 100 };
-
 const PAGE_TEXT = "Genta";
 const STEP_MS = 30_000;
 const isWindows = process.platform === "win32";
@@ -264,34 +261,28 @@ const exitOf = async (child: NodeChildProcess.ChildProcess, what: string) => {
   }
 };
 
-const measure = async (state: string, root: number, budget: number) => {
+const measure = async (state: string, root: number) => {
   const memory = await settledMemory(root);
   if (!memory.some((each) => each.process.pid === root)) {
     throw new Error(`${state}: the app is not running.`);
   }
-  return { state, memory, megabytes: total(memory), budget };
+  return { state, memory, megabytes: total(memory) };
 };
 
 const report = (rows: ReadonlyArray<Awaited<ReturnType<typeof measure>>>) => {
   const table = [
-    `| State | Processes | ${isWindows ? "Private bytes" : "Footprint"} (MB) | Budget (MB) | By process (MB) |`,
-    "| --- | ---: | ---: | ---: | --- |",
+    `| State | Processes | ${isWindows ? "Private bytes" : "Footprint"} (MB) | By process (MB) |`,
+    "| --- | ---: | ---: | --- |",
     ...rows.map((row) => {
       const parts = row.memory.map(
         (each) => `${kindOf(each.process)} ${each.megabytes.toFixed(0)}`,
       );
-      const budget = isWindows ? row.budget : `${row.budget} (Windows only)`;
-      return `| ${row.state} | ${row.memory.length} | ${row.megabytes.toFixed(0)} | ${budget} | ${parts.join(", ")} |`;
+      return `| ${row.state} | ${row.memory.length} | ${row.megabytes.toFixed(0)} | ${parts.join(", ")} |`;
     }),
   ].join("\n");
   console.log(`\n${table}\n`);
   const summary = process.env.GITHUB_STEP_SUMMARY;
   if (summary) NodeFS.appendFileSync(summary, `### Genta memory\n\n${table}\n`);
-
-  const over = rows.filter((row) => isWindows && row.megabytes > row.budget);
-  if (over.length > 0) {
-    throw new Error(`Over the memory budget: ${over.map((row) => row.state).join(", ")}.`);
-  }
 };
 
 const child = launch(["--remote-debugging-port=0"]);
@@ -304,7 +295,7 @@ try {
   const address = await devToolsAddress(child);
   const page = await visiblePage(address);
   console.log("ok: the window opens and shows its page");
-  const open = await measure("Window open", pid, WINDOWS_BUDGET_MB.window);
+  const open = await measure("Window open", pid);
 
   await closeWindow(pid, address, page.id);
   await waitFor("the renderer to end", async () => {
@@ -312,7 +303,7 @@ try {
     if (tree.length === 0) throw new Error("Closing the window ended the app.");
     return tree.some(isRenderer) ? undefined : true;
   });
-  const tray = await measure("In the tray", pid, WINDOWS_BUDGET_MB.tray);
+  const tray = await measure("In the tray", pid);
   if (tray.memory.some((each) => isRenderer(each.process))) {
     throw new Error("A renderer came back in the tray.");
   }
