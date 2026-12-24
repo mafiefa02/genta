@@ -1,7 +1,7 @@
 // oxlint-disable eslint/no-await-in-loop -- each loop polls a running app, one question at a time
 // Without options this runs the built app unpackaged. `--executable <Genta.exe>` runs an installed
 // one. Switches after `--` go to Chromium, to compare their memory. On Windows the script turns
-// every VB-CABLE speaker off and on, so run it only on a computer that is set up for it, as in CI.
+// every speaker off and on, so run it only where nobody needs them, as in CI.
 import * as Schema from "effect/Schema";
 import * as NodeChildProcess from "node:child_process";
 import * as NodeEvents from "node:events";
@@ -14,7 +14,7 @@ import * as NodeUtil from "node:util";
 import { SoundFile } from "../src/bells/soundPlayer.ts";
 import type { SoundCommand } from "../src/sound/soundCheck.ts";
 import { electronExecutable } from "./electronExecutable.ts";
-import { startSpeakerMeter } from "./speakerMeter.ts";
+import { startSpeakerMeter, switchSpeakers } from "./windowsSpeaker.ts";
 
 const PAGE_TEXT = "Genta";
 const STEP_MS = 30_000;
@@ -22,6 +22,8 @@ const isWindows = process.platform === "win32";
 
 // `afinfo` reads this length from the file.
 const BELL_MS = 8490;
+// The file starts and ends with silence.
+const AUDIBLE_MS = 8256;
 const SPEAKER_LAG_MS = 500;
 
 const { values, positionals: switches } = NodeUtil.parseArgs({
@@ -285,11 +287,6 @@ const measure = async (state: string, root: number) => {
   return { state, memory, megabytes: total(memory) };
 };
 
-const pnpDevice = (verb: "Disable" | "Enable") =>
-  powershell(
-    `Get-PnpDevice -Class MEDIA | Where-Object HardwareID -contains 'VBAudioVACWDM' | ${verb}-PnpDevice -Confirm:$false`,
-  );
-
 const rendererEnds = (root: number, what: string) =>
   waitFor(what, async () => {
     const tree = processTree(root);
@@ -352,10 +349,8 @@ const checkSounds = async (app: NodeChildProcess.ChildProcess, root: number) => 
     // Windows still plays the last moments that Chromium gave it.
     await NodeTimersPromises.setTimeout(SPEAKER_LAG_MS);
     const last = meter?.lastSound();
-    if (heard !== undefined && last !== undefined) {
-      console.log(
-        `The speaker had sound for ${last - heard} ms, until ${last - started - played} ms after the end.`,
-      );
+    if (heard !== undefined && last !== undefined && last - heard < AUDIBLE_MS - 100) {
+      throw new Error(`The speaker had sound for ${last - heard} ms, not ${AUDIBLE_MS} ms.`);
     }
     const refused = Date.now();
     send({ _tag: "Ready", sound: SoundFile.make("missing.mp3") });
@@ -384,17 +379,17 @@ const checkSounds = async (app: NodeChildProcess.ChildProcess, root: number) => 
       send({ _tag: "Play", sound: null });
       await replyIs("Ready");
       await NodeTimersPromises.setTimeout(2000);
-      pnpDevice("Disable");
+      powershell(switchSpeakers(false));
       await replyIs("PlayerFailed");
       await waitFor("the speaker to go", async () => (meter.hasSpeaker() ? undefined : true));
       send({ _tag: "Ready", sound: null });
       await replyIs("NoSpeaker");
-      pnpDevice("Enable");
+      powershell(switchSpeakers(true));
       await waitFor("the speaker to return", async () => (meter.hasSpeaker() ? true : undefined));
       send({ _tag: "Play", sound: null });
       await replyIs("Ready");
       await replyIs("Rang");
-      console.log("ok: no speaker is noticed, and a speaker that returns works again");
+      console.log("ok: a lost speaker fails the bell, and one that returns works again");
     }
     return [loaded, after];
   } finally {

@@ -70,3 +70,29 @@ export const startSpeakerMeter = async () => {
     stop: () => child.kill(),
   };
 };
+
+/**
+ * Does what **Disable** in Windows' sound settings does, to every speaker. Windows refuses to
+ * disable a sound device itself while it plays. The interface is undocumented, so a new Windows
+ * can break it. `Skipped` only holds the places of the methods before the one in use.
+ */
+export const switchSpeakers = (on: boolean) => `
+$ErrorActionPreference = 'Stop'
+Add-Type -TypeDefinition @'
+using System;
+using System.Runtime.InteropServices;
+[ComImport, Guid("870AF99C-171D-4F9E-AF0D-E63DF40C2BC9")] class PolicyConfigClient {}
+[ComImport, Guid("F8679F50-850A-41CF-9C72-430F290290C8"), InterfaceType(ComInterfaceType.InterfaceIsIUnknown)]
+interface IPolicyConfig {
+  void Skipped1(); void Skipped2(); void Skipped3(); void Skipped4(); void Skipped5(); void Skipped6();
+  void Skipped7(); void Skipped8(); void Skipped9(); void Skipped10(); void Skipped11();
+  void SetEndpointVisibility([MarshalAs(UnmanagedType.LPWStr)] string id, int visible);
+}
+public static class Speakers {
+  public static void Switch(string id, int on) { ((IPolicyConfig)new PolicyConfigClient()).SetEndpointVisibility(id, on); }
+}
+'@
+$speakers = Get-PnpDevice -Class AudioEndpoint | Where-Object InstanceId -like 'SWD\\MMDEVAPI\\{0.0.0*'
+if (-not $speakers) { throw 'Windows lists no speaker.' }
+$speakers | ForEach-Object { [Speakers]::Switch(($_.InstanceId -split '\\\\')[-1], ${on ? 1 : 0}) }
+`;
