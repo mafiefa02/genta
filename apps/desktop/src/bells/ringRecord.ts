@@ -204,11 +204,15 @@ export class RingRecord extends Context.Service<
           const jumpedFar =
             position !== null &&
             (now < shiftDays(position, -HISTORY_DAYS) || shiftDays(position, HISTORY_DAYS) < now);
+          // A wrong date is often corrected in shorter steps, or after the true date moved on. So a
+          // clock that is set back returns by a short jump too, when it lands near that position.
           const hasReturned =
-            jumpedFar &&
+            position !== null &&
             setAside !== null &&
             setAside <= shiftDays(now, HISTORY_DAYS) &&
-            (wasSetBack || position < setAside);
+            (wasSetBack
+              ? jumpedFar || (setAside < position && now <= shiftDays(setAside, HISTORY_DAYS))
+              : jumpedFar && position < setAside);
 
           const last = hasReturned ? setAside : position;
           const previous = addMinutes(now, -1);
