@@ -66,6 +66,7 @@ export const startSpeakerMeter = async () => {
     hasSpeaker: () => (readings.at(-1)?.peak ?? -1) >= 0,
     firstSoundAfter: (time: number) =>
       readings.find((reading) => reading.at >= time && reading.peak > 10)?.at,
+    lastSound: () => readings.findLast((reading) => reading.peak > 10)?.at,
     stop: () => child.kill(),
   };
 };

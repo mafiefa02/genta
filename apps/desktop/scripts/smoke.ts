@@ -22,6 +22,7 @@ const isWindows = process.platform === "win32";
 
 // `afinfo` reads this length from the file.
 const BELL_MS = 8490;
+const SPEAKER_LAG_MS = 500;
 
 const { values, positionals: switches } = NodeUtil.parseArgs({
   allowPositionals: true,
@@ -348,6 +349,14 @@ const checkSounds = async (app: NodeChildProcess.ChildProcess, root: number) => 
         `${heard === undefined ? "" : `, first sound after ${heard - asked} ms`})`,
     );
 
+    // Windows still plays the last moments that Chromium gave it.
+    await NodeTimersPromises.setTimeout(SPEAKER_LAG_MS);
+    const last = meter?.lastSound();
+    if (heard !== undefined && last !== undefined) {
+      console.log(
+        `The speaker had sound for ${last - heard} ms, until ${last - started - played} ms after the end.`,
+      );
+    }
     const refused = Date.now();
     send({ _tag: "Ready", sound: SoundFile.make("missing.mp3") });
     await replyIs("SoundUnplayable");
@@ -355,7 +364,7 @@ const checkSounds = async (app: NodeChildProcess.ChildProcess, root: number) => 
     await replyIs("SoundUnplayable");
     app.send({ _tag: "Ready", sound: "../settings.json" });
     await replyIs("SchemaError");
-    await NodeTimersPromises.setTimeout(500);
+    await NodeTimersPromises.setTimeout(SPEAKER_LAG_MS);
     staysSilent(refused, "An unplayable sound");
     console.log("ok: a missing file, a damaged file, and a path are refused without a sound");
 
@@ -368,7 +377,7 @@ const checkSounds = async (app: NodeChildProcess.ChildProcess, root: number) => 
     const stopped = send({ _tag: "Stop" });
     await replyIs("Interrupted");
     await NodeTimersPromises.setTimeout(2000);
-    staysSilent(stopped + 500, "An interrupted bell");
+    staysSilent(stopped + SPEAKER_LAG_MS, "An interrupted bell");
     console.log("ok: an interrupt stops a sound from the sounds folder");
 
     if (meter !== undefined) {
