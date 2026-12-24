@@ -1,0 +1,17 @@
+{
+  "$schema": "https://unpkg.com/knip@6/schema.json",
+  "workspaces": {
+    ".": {
+      "entry": ["scripts/*.ts"],
+    },
+    "oxlint-plugin-genta": {
+      // The tests resolve Oxlint through it, by path.
+      "ignoreDependencies": ["vite-plus"],
+    },
+    "apps/desktop": {
+      "entry": ["scripts/*.ts"],
+      // Part of macOS.
+      "ignoreBinaries": ["footprint"],
+    },
+  },
+}

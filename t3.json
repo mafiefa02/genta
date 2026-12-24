@@ -1,0 +1,18 @@
+{
+  "$schema": "https://t3.codes/schema/t3.json",
+  "iconPath": "apps/desktop/build/icon.png",
+  "scripts": [
+    {
+      "name": "Dev",
+      "command": "pnpm dev",
+      "icon": "play",
+      "stopOnSettle": true
+    },
+    {
+      "name": "Set up worktree",
+      "command": "pnpm install --frozen-lockfile",
+      "icon": "configure",
+      "runOnWorktreeCreate": true
+    }
+  ]
+}

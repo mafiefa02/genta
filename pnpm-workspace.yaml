@@ -1,3 +1,22 @@
+packages:
+  - apps/*
+  - oxlint-plugin-genta
+
 allowBuilds:
-  esbuild: true
-  msw: true
+  # Only for Squirrel installers, which Genta does not build.
+  electron-winstaller: false
+
+catalog:
+  "@effect/platform-node": 4.2.2
+  "@effect/vitest": 4.2.2
+  "@tailwindcss/vite": 4.3.5
+  # Electron 45 runs Node 24.
+  "@types/node": 24.12.4
+  effect: 4.2.2
+  tailwindcss: 4.3.5
+  vite: npm:@voidzero-dev/vite-plus-core@8.4.4001
+  vite-plus: 1.11.1
+
+overrides:
+  # Without this, the test tools install a second Vite.
+  vite: "catalog:"
