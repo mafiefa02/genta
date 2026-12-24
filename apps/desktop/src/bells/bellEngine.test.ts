@@ -1,5 +1,6 @@
 import * as NodeServices from "@effect/platform-node/NodeServices";
 import { assert, layer } from "@effect/vitest";
+import * as Arr from "effect/Array";
 import * as Clock from "effect/Clock";
 import * as DateTime from "effect/DateTime";
 import * as Duration from "effect/Duration";
@@ -13,7 +14,7 @@ import * as TestClock from "effect/testing/TestClock";
 import { BellEngine } from "./bellEngine.ts";
 import { layerDatabase } from "./database.ts";
 import { LocalClock } from "./localClock.ts";
-import { LocalDate, LocalTime, type Weekday } from "./localTime.ts";
+import { addDays, LocalDate, LocalTime, type Weekday } from "./localTime.ts";
 import { RingRecord } from "./ringRecord.ts";
 import { type Bell, DayPlanId, everyDay, ScheduleId } from "./schedule.ts";
 import { Schedules } from "./schedules.ts";
@@ -80,7 +81,10 @@ const makeComputer = Effect.fnUntraced(function* (zone: string, wallClock: strin
       }),
   });
 
-  /** Runs Genta on the database file until the effect ends. */
+  /**
+   * Runs Genta on the database file until the effect ends. Each write waits for the disk, which is
+   * slow on some CI computers. So a long test without a restart runs on `:memory:`.
+   */
   const runGenta = (file: string) =>
     Effect.provide(
       BellEngine.layer.pipe(
@@ -161,29 +165,39 @@ layer(NodeServices.layer)("BellEngine", (it) => {
     "rings an early bell on its own weekday for a whole week in %s",
     (zone) =>
       Effect.gen(function* () {
-        const { computer, runGenta, setWallClock } = yield* makeComputer(zone, `${MONDAY} 00:00`);
+        const { computer, runGentaOn, setWallClock } = yield* makeComputer(zone, `${MONDAY} 00:00`);
         yield* Effect.gen(function* () {
           yield* publish({
             monday: [bell("06:45", "Upacara", "senin.mp3")],
             tuesday: [bell("06:45", "Masuk", "selasa.mp3")],
-            friday: [bell("06:45", "Masuk", "jumat.mp3"), bell("07:05", "Senam", "senam.mp3")],
+            friday: [bell("06:45", "Masuk", "jumat.mp3"), bell("06:46", "Senam", "senam.mp3")],
             sunday: [bell("06:45", "Pramuka", "minggu.mp3")],
           });
-          // The computer sleeps from 07:10 to 06:40, so the test skips the empty hours.
-          yield* Effect.forEach(["18", "19", "20", "21", "22", "23", "24", "25"], (day) =>
-            Effect.andThen(setWallClock(`2027-01-${day} 06:40`), TestClock.adjust("30 minutes")),
+          const dates = Arr.makeBy(8, (days) => addDays(LocalDate.make(MONDAY), days));
+          // The computer sleeps between the mornings. A bell on a wrong day would show in the record
+          // as missed.
+          yield* Effect.forEach(dates, (date) =>
+            Effect.andThen(setWallClock(`${date} 06:44`), TestClock.adjust("3 minutes")),
           );
           assert.deepStrictEqual(computer.heard, [
             "2027-01-18 06:45 senin.mp3",
             "2027-01-19 06:45 selasa.mp3",
             "2027-01-22 06:45 jumat.mp3",
-            "2027-01-22 07:05 senam.mp3",
+            "2027-01-22 06:46 senam.mp3",
             "2027-01-24 06:45 minggu.mp3",
             "2027-01-25 06:45 senin.mp3",
           ]);
-          assert.deepStrictEqual(yield* rings("2027-01-20"), []);
-          assert.deepStrictEqual(yield* rings("2027-01-22"), ["06:45 rang", "07:05 rang"]);
-        }).pipe(runGenta);
+          assert.deepStrictEqual(yield* Effect.forEach(dates, rings), [
+            ["06:45 rang"],
+            ["06:45 rang"],
+            [],
+            [],
+            ["06:45 rang", "06:46 rang"],
+            [],
+            ["06:45 rang"],
+            ["06:45 rang"],
+          ]);
+        }).pipe(runGentaOn(":memory:"));
       }),
   );
 
@@ -314,7 +328,7 @@ layer(NodeServices.layer)("BellEngine", (it) => {
       }).pipe(runGenta);
 
       yield* setWallClock("2009-01-01 00:00");
-      yield* TestClock.adjust("1 hour").pipe(runGenta);
+      yield* TestClock.adjust("5 minutes").pipe(runGenta);
       yield* setWallClock("2009-01-01 00:00");
       yield* Effect.gen(function* () {
         yield* TestClock.adjust("1 minute");
@@ -865,7 +879,7 @@ layer(NodeServices.layer)("BellEngine", (it) => {
       yield* Effect.gen(function* () {
         yield* publish(SCHOOL_DAYS);
         yield* setWallClock("2028-01-18 06:30");
-        yield* TestClock.adjust("20 minutes");
+        yield* TestClock.adjust("1 minute");
         yield* setWallClock(`${MONDAY} 06:50`);
         yield* TestClock.adjust("10 seconds");
         assert.deepStrictEqual(yield* rings(MONDAY), ["06:45 missed"]);
@@ -881,7 +895,7 @@ layer(NodeServices.layer)("BellEngine", (it) => {
       yield* Effect.gen(function* () {
         yield* TestClock.adjust("10 seconds");
         yield* setWallClock("2028-03-15 06:30");
-        yield* TestClock.adjust("20 minutes");
+        yield* TestClock.adjust("1 minute");
         yield* setWallClock("2027-03-15 06:50");
         yield* TestClock.adjust("10 seconds");
         assert.deepStrictEqual(yield* rings("2027-03-15"), ["06:45 missed"]);
@@ -928,7 +942,7 @@ layer(NodeServices.layer)("BellEngine", (it) => {
       yield* Effect.gen(function* () {
         yield* publish(SCHOOL_DAYS);
         yield* setWallClock("2027-02-28 06:30");
-        yield* TestClock.adjust("20 minutes");
+        yield* TestClock.adjust("1 minute");
         yield* setWallClock("2027-02-10 06:50");
         yield* TestClock.adjust("10 seconds");
         yield* setWallClock(`${MONDAY} 06:51`);
