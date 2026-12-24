@@ -17,6 +17,7 @@ Genta rings a school's bells from an ordinary Windows computer. Staff set it up 
 | Old Genta | No upgrade path and no data import                                              | Nobody uses version 1.                                                                                                        |
 | Time      | A bell is a local wall-clock time, such as `06:45`, and a day is a local date   | Version 1 stored UTC times with local weekdays, so bells before 07:00 WIB rang a day late.                                    |
 | Memory    | Closing the window destroys it. CI reports memory on Windows and sets no limit. | Genta runs beside other programs on old computers, so growth should be seen. A limit would reward workarounds over good code. |
+| Graphics  | Hardware acceleration is on, and the tray menu can turn it off                  | A broken driver on an old computer can leave the window blank, and the tray still works then.                                 |
 | Language  | The app is in Indonesian                                                        | Its users are Indonesian school staff.                                                                                        |
 
 ## Model

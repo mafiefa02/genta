@@ -7,7 +7,9 @@ import * as Electron from "electron";
 // oxlint-disable-next-line effecttsgo/node-builtin-import -- Electron takes plain Node paths.
 import * as NodePath from "node:path";
 
+import { toggleHardwareAcceleration } from "./hardwareAcceleration.ts";
 import { makeMainWindow } from "./mainWindow.ts";
+import { readSettings } from "./settings.ts";
 
 // Windows ties the taskbar and notifications to the installed app by this id, so it equals
 // `appId` in electron-builder.ts.
@@ -20,7 +22,13 @@ const trayIcon = () =>
         .createFromPath(NodePath.join(__dirname, "../build/icon.png"))
         .resize({ width: 18, height: 18 });
 
-const makeTray = (open: () => void) =>
+type TrayOptions = {
+  readonly hardwareAcceleration: boolean;
+  readonly open: () => void;
+  readonly onToggleAcceleration: (item: Electron.MenuItem) => void;
+};
+
+const makeTray = ({ hardwareAcceleration, open, onToggleAcceleration }: TrayOptions) =>
   Effect.acquireRelease(
     Effect.sync(() => {
       const tray = new Electron.Tray(trayIcon());
@@ -28,6 +36,14 @@ const makeTray = (open: () => void) =>
       tray.setContextMenu(
         Electron.Menu.buildFromTemplate([
           { label: "Buka Genta", click: open },
+          // In the tray, because a broken graphics driver can leave the window blank.
+          {
+            label: "Akselerasi grafis",
+            type: "checkbox",
+            checked: hardwareAcceleration,
+            click: onToggleAcceleration,
+          },
+          { type: "separator" },
           { label: "Keluar", click: () => Electron.app.quit() },
         ]),
       );
@@ -52,9 +68,9 @@ const main = Effect.gen(function* () {
 
   Electron.app.setAppUserModelId(APP_ID);
   Electron.Menu.setApplicationMenu(null);
-  // Costs about 13 MB with the window open and saves 7 MB in the tray, where Genta spends its day
-  // (measured on macOS).
-  Electron.app.disableHardwareAcceleration();
+  const settingsFile = NodePath.join(Electron.app.getPath("userData"), "settings.json");
+  const { hardwareAcceleration } = yield* readSettings(settingsFile);
+  if (!hardwareAcceleration) Electron.app.disableHardwareAcceleration();
   // Without a listener, Electron quits when the last window closes.
   Electron.app.on("window-all-closed", () => {});
   yield* Effect.promise(() => Electron.app.whenReady());
@@ -63,7 +79,11 @@ const main = Effect.gen(function* () {
   const run = yield* FiberSet.makeRuntime();
   const open = () => void run(mainWindow.open);
   Electron.app.on("second-instance", open);
-  yield* makeTray(open);
+  yield* makeTray({
+    hardwareAcceleration,
+    open,
+    onToggleAcceleration: (item) => void run(toggleHardwareAcceleration(settingsFile, item)),
+  });
   open();
   yield* holdUntilQuit;
 }).pipe(
