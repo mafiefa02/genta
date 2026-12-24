@@ -1,0 +1,94 @@
+name: CI
+
+on:
+  pull_request:
+  push:
+    branches:
+      - main
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ci-${{ github.event.pull_request.number || github.sha }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
+jobs:
+  check:
+    name: Check
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: voidzero-dev/setup-vp@f73b5bad028718b08aaee25279c97aecd73644b3 # v1.23.2
+        with:
+          node-version-file: package.json
+          cache: true
+      - run: vp run check
+
+  test:
+    name: Test
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: voidzero-dev/setup-vp@f73b5bad028718b08aaee25279c97aecd73644b3 # v1.23.2
+        with:
+          node-version-file: package.json
+          cache: true
+      - run: vp run test
+
+  build:
+    name: Build
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: voidzero-dev/setup-vp@f73b5bad028718b08aaee25279c97aecd73644b3 # v1.23.2
+        with:
+          node-version-file: package.json
+          cache: true
+      - run: vp run build
+
+  windows:
+    name: Windows
+    runs-on: windows-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: voidzero-dev/setup-vp@f73b5bad028718b08aaee25279c97aecd73644b3 # v1.23.2
+        with:
+          node-version-file: package.json
+          cache: true
+      - name: Build the installer
+        run: vp run --filter @genta/desktop dist:win
+        timeout-minutes: 10
+      # Before the install, so a build that fails below can still be tried by hand.
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: genta-windows-x64
+          path: apps/desktop/release/*.exe
+          if-no-files-found: error
+      # PowerShell does not wait for a windowed program, or fail on its exit code, by itself.
+      - name: Install silently
+        run: |
+          $installer = Get-Item apps/desktop/release/Genta-Setup-*.exe
+          $setup = Start-Process $installer.FullName -ArgumentList '/S' -Wait -PassThru
+          if ($setup.ExitCode -ne 0) { throw "The installer exited with $($setup.ExitCode)." }
+        timeout-minutes: 3
+      - name: Smoke check the installed app
+        run: node apps/desktop/scripts/smoke.ts --executable "$env:LOCALAPPDATA\Programs\genta\Genta.exe"
+        timeout-minutes: 5
+
+  # The one status to require on a branch. `needs` alone would skip it when a job fails, and a
+  # skipped check counts as passed.
+  gate:
+    name: CI
+    if: always()
+    needs: [check, test, build, windows]
+    runs-on: ubuntu-24.04
+    timeout-minutes: 2
+    steps:
+      - run: test "$RESULTS" = "success success success success"
+        env:
+          RESULTS: ${{ join(needs.*.result, ' ') }}
