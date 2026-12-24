@@ -1,6 +1,7 @@
 // oxlint-disable eslint/no-await-in-loop -- each loop polls a running app, one question at a time
 // Without options this runs the built app unpackaged. `--executable <Genta.exe>` runs an installed
-// one. Switches after `--` go to Chromium, to compare their memory.
+// one. Switches after `--` go to Chromium, to compare their memory. On Windows the script turns
+// every VB-CABLE speaker off and on, so run it only on a computer that is set up for it, as in CI.
 import * as Schema from "effect/Schema";
 import * as NodeChildProcess from "node:child_process";
 import * as NodeEvents from "node:events";
@@ -10,11 +11,17 @@ import * as NodePath from "node:path";
 import * as NodeTimersPromises from "node:timers/promises";
 import * as NodeUtil from "node:util";
 
+import { SoundFile } from "../src/bells/soundPlayer.ts";
+import type { SoundCommand } from "../src/sound/soundCheck.ts";
 import { electronExecutable } from "./electronExecutable.ts";
+import { startSpeakerMeter } from "./speakerMeter.ts";
 
 const PAGE_TEXT = "Genta";
 const STEP_MS = 30_000;
 const isWindows = process.platform === "win32";
+
+// `afinfo` reads this length from the file.
+const BELL_MS = 8490;
 
 const { values, positionals: switches } = NodeUtil.parseArgs({
   allowPositionals: true,
@@ -188,11 +195,19 @@ const decodeEvaluated = Schema.decodeUnknownSync(
   ),
 );
 
-const launch = (args: ReadonlyArray<string>) =>
-  NodeChildProcess.spawn(executable, [...appArgs, ...switches, ...args], {
+// Nobody should hear a bell while someone develops Genta.
+const mute = isWindows ? [] : ["--mute-audio"];
+
+const launch = (args: ReadonlyArray<string>) => {
+  const child = NodeChildProcess.spawn(executable, [...appArgs, ...switches, ...mute, ...args], {
     env,
-    stdio: ["ignore", "inherit", "pipe"],
+    // The message channel makes the app answer `soundCheck.ts` commands.
+    stdio: ["ignore", "inherit", "pipe", "ipc"],
   });
+  const { stderr } = child;
+  if (stderr === null) throw new Error("The app has no error output.");
+  return Object.assign(child, { stderr });
+};
 
 const devToolsAddress = (child: ReturnType<typeof launch>) => {
   let output = "";
@@ -269,6 +284,115 @@ const measure = async (state: string, root: number) => {
   return { state, memory, megabytes: total(memory) };
 };
 
+const pnpDevice = (verb: "Disable" | "Enable") =>
+  powershell(
+    `Get-PnpDevice -Class MEDIA | Where-Object HardwareID -contains 'VBAudioVACWDM' | ${verb}-PnpDevice -Confirm:$false`,
+  );
+
+const rendererEnds = (root: number, what: string) =>
+  waitFor(what, async () => {
+    const tree = processTree(root);
+    if (tree.length === 0) throw new Error("The app ended.");
+    return tree.some(isRenderer) ? undefined : true;
+  });
+
+const checkSounds = async (app: NodeChildProcess.ChildProcess, root: number) => {
+  const soundsDir = NodePath.join(userDataDir, "sounds");
+  const bell = NodePath.join(import.meta.dirname, "../src/sound/assets/bell.mp3");
+  NodeFS.mkdirSync(soundsDir);
+  // A URL gives `#` and `%` a meaning, and a file name does not.
+  NodeFS.copyFileSync(bell, NodePath.join(soundsDir, "Bel #1 50%.mp3"));
+  NodeFS.writeFileSync(NodePath.join(soundsDir, "damaged.mp3"), Buffer.alloc(50_000, "genta"));
+
+  const meter = isWindows ? await startSpeakerMeter() : undefined;
+  const replies = NodeEvents.EventEmitter.on(app, "message", {
+    signal: AbortSignal.timeout(4 * 60_000),
+  });
+  const send = (command: SoundCommand) => {
+    app.send(command);
+    return Date.now();
+  };
+  const replyIs = async (expected: string) => {
+    const reply: IteratorResult<Array<unknown>> = await replies.next();
+    const answer = reply.value?.[0];
+    if (answer !== expected) throw new Error(`Expected ${expected}, and got ${String(answer)}.`);
+    return Date.now();
+  };
+  const staysSilent = (since: number, what: string) => {
+    if (meter?.firstSoundAfter(since) !== undefined) throw new Error(`${what} made a sound.`);
+  };
+
+  try {
+    const cold = send({ _tag: "Ready", sound: null });
+    const coldReady = await replyIs("Ready");
+    const loaded = await measure("Sound window open, bell loaded", root);
+    staysSilent(cold, "Getting a bell ready");
+    send({ _tag: "Stop" });
+    await replyIs("Interrupted");
+    await rendererEnds(root, "the sound window to end");
+    const after = await measure("In the tray, after a sound", root);
+    console.log(`ok: a bell gets ready without a sound (${coldReady - cold} ms, first time)`);
+
+    send({ _tag: "Warm" });
+    await replyIs("Warm");
+    const asked = send({ _tag: "Play", sound: null });
+    const started = await replyIs("Ready");
+    const played = (await replyIs("Rang")) - started;
+    if (played < BELL_MS - 100 || played > BELL_MS + 1500) {
+      throw new Error(`The bell played for ${played} ms, and its file lasts ${BELL_MS} ms.`);
+    }
+    const heard = meter?.firstSoundAfter(asked);
+    if (meter !== undefined && heard === undefined) throw new Error("The speaker stayed silent.");
+    console.log(
+      `ok: the bell plays to its end (${played} ms, ready after ${started - asked} ms` +
+        `${heard === undefined ? "" : `, first sound after ${heard - asked} ms`})`,
+    );
+
+    const refused = Date.now();
+    send({ _tag: "Ready", sound: SoundFile.make("missing.mp3") });
+    await replyIs("SoundUnplayable");
+    send({ _tag: "Ready", sound: SoundFile.make("damaged.mp3") });
+    await replyIs("SoundUnplayable");
+    app.send({ _tag: "Ready", sound: "../settings.json" });
+    await replyIs("SchemaError");
+    await NodeTimersPromises.setTimeout(500);
+    staysSilent(refused, "An unplayable sound");
+    console.log("ok: a missing file, a damaged file, and a path are refused without a sound");
+
+    const interrupted = send({ _tag: "Play", sound: SoundFile.make("Bel #1 50%.mp3") });
+    await replyIs("Ready");
+    await NodeTimersPromises.setTimeout(2000);
+    if (meter !== undefined && meter.firstSoundAfter(interrupted) === undefined) {
+      throw new Error("There was no sound to interrupt.");
+    }
+    const stopped = send({ _tag: "Stop" });
+    await replyIs("Interrupted");
+    await NodeTimersPromises.setTimeout(2000);
+    staysSilent(stopped + 500, "An interrupted bell");
+    console.log("ok: an interrupt stops a sound from the sounds folder");
+
+    if (meter !== undefined) {
+      send({ _tag: "Play", sound: null });
+      await replyIs("Ready");
+      await NodeTimersPromises.setTimeout(2000);
+      pnpDevice("Disable");
+      await replyIs("PlayerFailed");
+      await waitFor("the speaker to go", async () => (meter.hasSpeaker() ? undefined : true));
+      send({ _tag: "Ready", sound: null });
+      await replyIs("NoSpeaker");
+      pnpDevice("Enable");
+      await waitFor("the speaker to return", async () => (meter.hasSpeaker() ? true : undefined));
+      send({ _tag: "Play", sound: null });
+      await replyIs("Ready");
+      await replyIs("Rang");
+      console.log("ok: no speaker is noticed, and a speaker that returns works again");
+    }
+    return [loaded, after];
+  } finally {
+    meter?.stop();
+  }
+};
+
 const report = (rows: ReadonlyArray<Awaited<ReturnType<typeof measure>>>) => {
   const table = [
     `| State | Processes | ${isWindows ? "Private bytes" : "Footprint"} (MB) | By process (MB) |`,
@@ -298,16 +422,14 @@ try {
   const open = await measure("Window open", pid);
 
   await closeWindow(pid, address, page.id);
-  await waitFor("the renderer to end", async () => {
-    const tree = processTree(pid);
-    if (tree.length === 0) throw new Error("Closing the window ended the app.");
-    return tree.some(isRenderer) ? undefined : true;
-  });
+  await rendererEnds(pid, "the renderer to end");
   const tray = await measure("In the tray", pid);
   if (tray.memory.some((each) => isRenderer(each.process))) {
     throw new Error("A renderer came back in the tray.");
   }
   console.log("ok: closing the window ends its renderer and leaves the app running");
+
+  const sounds = await checkSounds(child, pid);
 
   second = launch([]);
   second.stderr.pipe(process.stderr);
@@ -315,7 +437,7 @@ try {
   await visiblePage(address);
   console.log("ok: a second launch exits and brings the window back");
 
-  report([open, tray]);
+  report([open, tray, ...sounds]);
 
   // Windows has no signal that asks a process to quit, so there cleanup ends it.
   if (!isWindows) {

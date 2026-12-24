@@ -10,6 +10,8 @@ import * as NodePath from "node:path";
 import { toggleHardwareAcceleration } from "./hardwareAcceleration.ts";
 import { makeMainWindow } from "./mainWindow.ts";
 import { readSettings } from "./settings.ts";
+import { answerSoundChecks } from "./sound/soundCheck.ts";
+import { soundPlayerLive } from "./sound/soundPlayerLive.ts";
 
 // Windows ties the taskbar and notifications to the installed app by this id, so it equals
 // `appId` in electron-builder.ts.
@@ -85,8 +87,11 @@ const main = Effect.gen(function* () {
     onToggleAcceleration: (item) => void run(toggleHardwareAcceleration(settingsFile, item)),
   });
   open();
+  yield* answerSoundChecks;
   yield* holdUntilQuit;
 }).pipe(
+  // oxlint-disable-next-line effecttsgo/strict-effect-provide -- this is the entry point
+  Effect.provide(soundPlayerLive),
   Effect.scoped,
   Effect.tapCause((cause) => Effect.logError(cause)),
   Effect.onExit((exit) => Effect.sync(() => Electron.app.exit(Exit.isSuccess(exit) ? 0 : 1))),
