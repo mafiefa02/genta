@@ -35,15 +35,14 @@ const createTables = Effect.gen(function* () {
       return_to TEXT
     ) STRICT`;
   yield* sql`INSERT INTO engine (id, live_week) VALUES (1, ${NO_BELLS})`;
-  // AUTOINCREMENT, because a clock change deletes rings, and a bell that still waits for a speaker
-  // must not claim a new ring that got the old number.
   yield* sql`
     CREATE TABLE ring (
-      id INTEGER PRIMARY KEY AUTOINCREMENT,
+      id INTEGER PRIMARY KEY,
       minute TEXT NOT NULL,
+      place INTEGER NOT NULL,
       name TEXT NOT NULL,
       sound TEXT,
-      state TEXT NOT NULL DEFAULT 'waiting',
+      state TEXT NOT NULL,
       problem TEXT
     ) STRICT`;
   yield* sql`CREATE INDEX ring_minute ON ring (minute)`;
