@@ -17,10 +17,10 @@ The model is written by hand. It does not read the code, so a change to the code
 It does if it changes a row of the coverage table below. That means what a look writes or deletes, which position it goes on from, what one transaction holds, when a ring is claimed, or what `publish` does.
 
 ```sh
-git diff 80f95cd -- apps/desktop/src/bells/ringRecord.ts apps/desktop/src/bells/bellEngine.ts apps/desktop/src/bells/database.ts docs/bell-engine.md
+git diff 7a3bc7a -- apps/desktop/src/bells/ringRecord.ts apps/desktop/src/bells/bellEngine.ts apps/desktop/src/bells/database.ts docs/bell-engine.md
 ```
 
-**The model was last confirmed against the code at commit `80f95cd`.** Move this commit forward, here and in the command, only after you have checked that the table and the model describe the code at the new commit.
+**The model was last confirmed against the code at commit `7a3bc7a`.** Move this commit forward, here and in the command, only after you have checked that the table and the model describe the code at the new commit.
 
 ## Run it
 
@@ -72,21 +72,21 @@ The first line of each `.cfg` says what it is about.
 
 ### The known limits
 
-These configs expect a failure that the engine accepts. Most of them need a jump of more than 31 days, and the engine takes no further changes for those.
+These configs expect a failure that the engine accepts. "Limits" in `docs/bell-engine.md` lists all of them. It also lists the second bell of a minute that is missed because the first one plays too long. That one has no config, because the model has no time inside a minute, and the bell is still recorded. Most of them need a jump of more than 31 days, and the engine takes no further changes for those.
 
-| Config                              | What goes wrong                                                                                                                                                  |
-| ----------------------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `limit-rang-on-wrong-day`           | A bell that rang under a wrong date is silent on the true one.                                                                                                   |
-| `limit-removed-bell-shows`          | After a clock change and a publish, the record can name a bell that was not due.                                                                                 |
-| `limit-silent-after-far-jump`       | The clock jumps far and returns within the minute of a waiting bell. The bell is recorded, and it stays silent.                                                  |
-| `limit-far-jumps-lose-a-bell`       | Two far jumps in a row, and a missed bell has no row.                                                                                                            |
-| `limit-far-jumps-invent-a-bell`     | Two far jumps in a row, and the record names a bell that never was.                                                                                              |
-| `limit-long-gap-and-wrong-date`     | The computer was off for more than 31 days and starts with a wrong date. A missed bell has no row.                                                               |
-| `limit-first-step-lands-far`        | A wrong date is corrected in steps. The first step is longer than 31 days and lands far from the old position. A missed bell has no row.                         |
-| `limit-wrong-date-for-long`         | Genta runs for more than 31 days under a far wrong date, and short steps correct it. Missed bells have no row. `docs/bell-engine.md` does not list this one yet. |
-| `limit-holiday-then-far-set-back`   | A gap of more than 31 days, a publish, and a clock set far back. A recorded minute gets a missed bell of the new week.                                           |
-| `limit-holiday-then-short-set-back` | The same with a set-back of 31 days or less that lands within 31 days of the position before the gap.                                                            |
-| `limit-unseen-set-back`             | The clock went back and forth again before Genta looked, and Genta cannot see that.                                                                              |
+| Config                              | What goes wrong                                                                                                                          |
+| ----------------------------------- | ---------------------------------------------------------------------------------------------------------------------------------------- |
+| `limit-rang-on-wrong-day`           | A bell that rang under a wrong date is silent on the true one.                                                                           |
+| `limit-removed-bell-shows`          | After a clock change and a publish, the record can name a bell that was not due.                                                         |
+| `limit-silent-after-far-jump`       | The clock jumps far and returns within the minute of a waiting bell. The bell is recorded, and it stays silent.                          |
+| `limit-far-jumps-lose-a-bell`       | Two far jumps in a row, and a missed bell has no row.                                                                                    |
+| `limit-far-jumps-invent-a-bell`     | Two far jumps in a row, and the record names a bell that never was.                                                                      |
+| `limit-long-gap-and-wrong-date`     | The computer was off for more than 31 days and starts with a wrong date. A missed bell has no row.                                       |
+| `limit-first-step-lands-far`        | A wrong date is corrected in steps. The first step is longer than 31 days and lands far from the old position. A missed bell has no row. |
+| `limit-wrong-date-for-long`         | Genta runs for more than 31 days under a far wrong date, and short steps correct it. Missed bells have no row.                           |
+| `limit-holiday-then-far-set-back`   | A gap of more than 31 days, a publish, and a clock set far back. A recorded minute gets a missed bell of the new week.                   |
+| `limit-holiday-then-short-set-back` | The same with a set-back of 31 days or less that lands within 31 days of the position before the gap.                                    |
+| `limit-unseen-set-back`             | The clock went back and forth again before Genta looked, and Genta cannot see that.                                                      |
 
 ### Why a catch-up skips a minute that has a waiting ring
 
