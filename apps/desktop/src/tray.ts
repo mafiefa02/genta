@@ -56,7 +56,7 @@ export const makeTray = (options: TrayOptions) =>
       tray.setToolTip("Genta");
       tray.setContextMenu(menu);
       tray.on("click", options.open);
-      return { tray, menuItems: menu.items };
+      return { tray, menu };
     }),
     ({ tray }) => Effect.sync(() => tray.destroy()),
   );

@@ -21,7 +21,7 @@ const Command = Schema.Union([
   Schema.TaggedStruct("Publish", { plan: DayPlan, schedule: Schedule }),
   Schema.TaggedStruct("Clock", {}),
   Schema.TaggedStruct("Report", { date: LocalDate }),
-  Schema.TaggedStruct("OpenTrayMenu", {}),
+  Schema.TaggedStruct("ReadTrayMenu", {}),
   Schema.TaggedStruct("ClickTrayMenu", { label: Schema.String }),
 ]);
 export type SmokeCommand = typeof Command.Type;
@@ -58,8 +58,7 @@ type EngineServices = BellEngine | LocalClock | RingRecord | Schedules;
 
 type HookOptions<E> = {
   readonly engine: Effect.Effect<Context.Context<EngineServices>, E>;
-  readonly tray: Electron.Tray;
-  readonly menuItems: ReadonlyArray<Pick<Electron.MenuItem, "label" | "checked" | "click">>;
+  readonly menu: Pick<Electron.Menu, "items" | "emit">;
 };
 
 /**
@@ -68,7 +67,7 @@ type HookOptions<E> = {
  */
 export const answerSmokeChecks = Effect.fn("answerSmokeChecks")(function* <
   E extends { readonly _tag: string },
->({ engine, tray, menuItems }: HookOptions<E>) {
+>({ engine, menu }: HookOptions<E>) {
   if (process.send === undefined) return;
   const player = yield* SoundPlayer;
   const run = yield* FiberHandle.makeRuntime<never>();
@@ -107,14 +106,14 @@ export const answerSmokeChecks = Effect.fn("answerSmokeChecks")(function* <
         yield* command._tag === "Ready" ? Effect.never : sound.play;
         return "Rang";
       }
-      case "OpenTrayMenu": {
-        tray.popUpContextMenu();
-        const items = menuItems.map(({ label, checked }) => ({ label, checked }));
-        tray.closeContextMenu();
+      case "ReadTrayMenu": {
+        // Windows may refuse to open a menu that nobody clicked, so this tells the menu that it opens.
+        menu.emit("menu-will-show");
+        const items = menu.items.map(({ label, checked }) => ({ label, checked }));
         return { _tag: "TrayMenu" as const, items };
       }
       case "ClickTrayMenu":
-        menuItems.find(({ label }) => label === command.label)?.click();
+        menu.items.find(({ label }) => label === command.label)?.click();
         return "Clicked";
       default:
         return yield* Effect.provideContext(askEngine(command), yield* engine);

@@ -23,12 +23,13 @@ Preconditions: the installed app on Windows. `smoke.ts` first removes an old log
 
 - **First run.** The `Run` key of the current user holds `"<path>\Genta.exe" --start-in-tray`.
 - **Checkbox.** `app.clickTray` clicks the real menu item, and `readLoginEntry` reads the registry after it.
-- **Task Manager.** `disableLoginEntry` writes the bytes that Task Manager writes to `StartupApproved\Run`. `app.trayCheckbox` opens the menu and reads the checkbox. After a restart, the bytes are the same.
+- **Task Manager.** `disableLoginEntry` writes the bytes that Task Manager writes to `StartupApproved\Run`. `app.trayCheckbox` refreshes the menu, as an opening does, and reads the checkbox. After a restart, the bytes are the same.
 - **Start at login.** Start Genta with `--start-in-tray`. DevTools lists no page.
 - **Damaged database.** Overwrite `genta.db` in the profile while Genta is off. UI Automation reads "Genta tidak dapat membunyikan bel." from the dialog.
 
 ## Gotchas
 
+- No check opens the tray menu on the screen. The harness sends `menu-will-show`, the event that Electron sends when the menu opens.
 - Genta adds the entry only when none exists. A write to an entry that exists would undo Task Manager's switch.
 - A checkout has no login entry and no checkbox, because the entry would start Electron without Genta.
 - No check signs in to Windows. The runner cannot, so the harness starts Genta with the argument from the entry.

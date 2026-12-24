@@ -347,7 +347,7 @@ export const startApp = async (args: ReadonlyArray<string>) => {
       return reply;
     },
     trayCheckbox: async (label: string) => {
-      send({ _tag: "OpenTrayMenu" });
+      send({ _tag: "ReadTrayMenu" });
       const reply = await nextReply();
       if (typeof reply === "string" || reply._tag !== "TrayMenu") throw unexpected(reply);
       const item = reply.items.find((each) => each.label === label);

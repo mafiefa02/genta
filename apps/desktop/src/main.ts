@@ -65,14 +65,14 @@ const main = Effect.gen(function* () {
   Electron.app.on("second-instance", (_event, argv) => {
     if (!argv.includes(START_IN_TRAY)) open();
   });
-  const { tray, menuItems } = yield* makeTray({
+  const { menu } = yield* makeTray({
     hardwareAcceleration,
     open,
     onToggleAcceleration: (item) => void run(toggleHardwareAcceleration(settingsFile, item)),
     onToggleStartAtLogin: (item) => void run(toggleStartAtLogin(settingsFile, item)),
   });
   if (Exit.isFailure(engine) || !process.argv.includes(START_IN_TRAY)) open();
-  yield* answerSmokeChecks({ engine, tray, menuItems });
+  yield* answerSmokeChecks({ engine, menu });
   yield* holdUntilQuit;
 }).pipe(
   // oxlint-disable-next-line effecttsgo/strict-effect-provide -- this is the entry point
