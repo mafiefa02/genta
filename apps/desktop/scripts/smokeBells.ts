@@ -171,7 +171,7 @@ const ZONES = [
   { windows: "Tokyo Standard Time", iana: "Asia/Tokyo" },
 ];
 
-/** Needs a Genta that has opened no window since its start, because a window may bring the news. */
+/** Needs a Genta that has only been in the tray, because its window would also bring the news. */
 export const checkTimeZone = async (app: App) => {
   if (!isWindows) return;
   const original = powershell("tzutil /g").trim();

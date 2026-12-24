@@ -24,11 +24,11 @@ Preconditions: Genta runs, and on Windows a speaker is on.
 - **Restart.** Click **Keluar** in the tray and start Genta in the same minute. The meter stays silent until the next bell, and the record still has one ring.
 - **Cut.** Click **Keluar** two seconds into the second bell. After the start, its ring is `interrupted`, and the meter stays silent.
 - **Lose the speaker.** Turn the speakers off before the third minute and on after it. The ring is `missed` with `no-speaker`, and no late sound follows.
-- **Change the zone.** `checkTimeZone` runs `tzutil /s` against a Genta that has had no window since its start. `clock` shows the minute of the new zone.
+- **Change the zone.** `checkTimeZone` runs `tzutil /s` against a Genta that has only been in the tray. `clock` shows the minute of the new zone.
 
 ## Gotchas
 
 - The engine looks at the clock at least every five seconds. Wait longer than that before you call a silence proven.
 - The harness needs a restart to end inside the bell's minute. It fails with "The restart missed the bell's minute" when the computer is too slow.
-- The minute before a bell opens a hidden window for a moment, to warm the player. DevTools lists it as a page. `openPage` ignores it.
-- Test the time zone on a Genta without windows. Chromium may refresh its time zone only for windows, so an open one can hide a fault.
+- The minute before a bell opens a hidden window for a moment, to warm the player. DevTools lists it as a page. `openPage` looks only for the page of the main window.
+- Test the time zone on a Genta that has only been in the tray. Chromium hears of a new zone only after it has loaded a page, so an open window hides a fault in `followTimeZone.ts`.

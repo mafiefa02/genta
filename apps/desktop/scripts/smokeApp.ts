@@ -229,8 +229,10 @@ const openPage = async (address: string) => {
     signal: AbortSignal.timeout(5000),
   });
   const targets = decodeTargets(await response.json());
-  // The hidden window that plays sounds is a page too.
-  return targets.find((target) => target.type === "page" && !target.url.includes("/sound/assets/"));
+  // The hidden windows are pages too.
+  return targets.find(
+    (target) => target.type === "page" && /\/ui\/(dist\/)?index\.html/.test(target.url),
+  );
 };
 
 const evaluate = async (url: string, expression: string) => {

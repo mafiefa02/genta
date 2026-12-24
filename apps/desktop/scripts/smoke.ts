@@ -112,12 +112,12 @@ try {
   await quitFromTray(last);
 
   const atLogin = await startApp(["--start-in-tray"]);
-  await checkTimeZone(atLogin);
   await checkRecord(atLogin);
   if (disabled !== undefined) await checkDisabledEntry(atLogin, disabled);
   const quiet = await measure("Started at login", atLogin.pid);
   await hasNoWindow(atLogin);
   console.log("ok: a start at login opens no window");
+  await checkTimeZone(atLogin);
   await quitFromTray(atLogin);
 
   if (isWindows) await checkBrokenDatabase();

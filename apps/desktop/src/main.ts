@@ -8,6 +8,7 @@ import * as Electron from "electron";
 // oxlint-disable-next-line effecttsgo/node-builtin-import -- Electron takes plain Node paths.
 import * as NodePath from "node:path";
 
+import { followTimeZone } from "./followTimeZone.ts";
 import { toggleHardwareAcceleration } from "./hardwareAcceleration.ts";
 import { makeMainWindow } from "./mainWindow.ts";
 import { readSettings } from "./settings.ts";
@@ -50,6 +51,8 @@ const main = Effect.gen(function* () {
 
   if (canStartAtLogin && startAtLogin) yield* registerAtLogin;
 
+  // The bells do not wait for it.
+  yield* Effect.forkScoped(followTimeZone);
   const engine = yield* Effect.exit(
     Layer.build(layerEngine(NodePath.join(Electron.app.getPath("userData"), "genta.db"))),
   );
