@@ -17,10 +17,10 @@ The model is written by hand. It does not read the code, so a change to the code
 It does if it changes a row of the coverage table below. That means what a look writes or deletes, which position it goes on from, what one transaction holds, when a ring is claimed, or what `publish` does.
 
 ```sh
-git diff 7a3bc7a -- apps/desktop/src/bells/ringRecord.ts apps/desktop/src/bells/bellEngine.ts apps/desktop/src/bells/database.ts docs/bell-engine.md
+git diff fcdd13f -- apps/desktop/src/bells/ringRecord.ts apps/desktop/src/bells/bellEngine.ts apps/desktop/src/bells/database.ts docs/bell-engine.md
 ```
 
-**The model was last confirmed against the code at commit `7a3bc7a`.** Move this commit forward, here and in the command, only after you have checked that the table and the model describe the code at the new commit.
+**The model was last confirmed against the code at commit `fcdd13f`.** Move this commit forward, here and in the command, only after you have checked that the table and the model describe the code at the new commit.
 
 ## Run it
 
@@ -87,6 +87,7 @@ These configs expect a failure that the engine accepts. "Limits" in `docs/bell-e
 | `limit-holiday-then-far-set-back`   | A gap of more than 31 days, a publish, and a clock set far back. A recorded minute gets a missed bell of the new week.                   |
 | `limit-holiday-then-short-set-back` | The same with a set-back of 31 days or less that lands within 31 days of the position before the gap.                                    |
 | `limit-unseen-set-back`             | The clock went back and forth again before Genta looked, and Genta cannot see that.                                                      |
+| `limit-sound-never-stops`           | A sound goes on after Genta cut it, and a later bell is missed behind it. The bell is recorded.                                          |
 
 ### Why a catch-up skips a minute that has a waiting ring
 
@@ -96,21 +97,21 @@ These configs expect a failure that the engine accepts. "Limits" in `docs/bell-e
 
 One action is one transaction, one statement, or one step of the player.
 
-| Model                                           | Code                                                                                                                                |
-| ----------------------------------------------- | ----------------------------------------------------------------------------------------------------------------------------------- |
-| `Look`, `LookAt`                                | `look` in `bellEngine.ts`: `interruptRinging` when no bell is being rung, then `catchUp`                                            |
-| `CaughtUp`, `CatchUp`                           | `catchUp` in `ringRecord.ts`, one transaction                                                                                       |
-| `JumpedFar`, `HasReturned`, `After`, `ReturnTo` | `jumpedFar`, `hasReturned`, `after`, and `returnTo` in `catchUp`                                                                    |
-| `Withdrawn`                                     | The `UPDATE` to `withdrawn` in `catchUp`                                                                                            |
-| `RecordBells`                                   | `recordBells` in `ringRecord.ts`                                                                                                    |
-| `Publish`                                       | `publish` in `ringRecord.ts`, one transaction                                                                                       |
-| `SaveDraft`                                     | `saveDayPlan` and `saveSchedule` in `schedules.ts`                                                                                  |
-| `Pick`                                          | `startRinging` and the loop of `ringMinute` in `bellEngine.ts`, with the interrupt of the bell before it                            |
-| `Ready`, `LeaveWaiting`                         | `ringBell`: `prepare`, then the second reading of the clock                                                                         |
-| `Claim`                                         | `claim` in `ringRecord.ts`                                                                                                          |
-| `Play`, `PlayEnds`                              | `play` and `settle` in `ringBell`. A `settle` that fails leaves the row at `ringing`.                                               |
-| `CrashAndRestart`                               | The process dies. Only the disk is left. `PRAGMA synchronous = FULL` in `database.ts` is why a claim survives.                      |
-| `Tick`, `SetClock`                              | What `LocalClock.minute` returns. A new time zone is a `SetClock`. A sleep is several `Tick` steps with no other step between them. |
+| Model                                           | Code                                                                                                                                                                                                                                       |
+| ----------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
+| `Look`, `LookAt`                                | `look` in `bellEngine.ts`: `interruptRinging` when no bell is being rung, then `catchUp`                                                                                                                                                   |
+| `CaughtUp`, `CatchUp`                           | `catchUp` in `ringRecord.ts`, one transaction                                                                                                                                                                                              |
+| `JumpedFar`, `HasReturned`, `After`, `ReturnTo` | `jumpedFar`, `hasReturned`, `after`, and `returnTo` in `catchUp`                                                                                                                                                                           |
+| `Withdrawn`                                     | The `UPDATE` to `withdrawn` in `catchUp`                                                                                                                                                                                                   |
+| `RecordBells`                                   | `recordBells` in `ringRecord.ts`                                                                                                                                                                                                           |
+| `Publish`                                       | `publish` in `ringRecord.ts`, one transaction                                                                                                                                                                                              |
+| `SaveDraft`                                     | `saveDayPlan` and `saveSchedule` in `schedules.ts`                                                                                                                                                                                         |
+| `Pick`                                          | `startRinging` and the loop of `ringMinute` in `bellEngine.ts`. The step holds the interrupt of the older bell, its `settle`, and the release of the `speaker` permit. While a new bell waits for the permit, `Pick` has not happened yet. |
+| `Ready`, `LeaveWaiting`                         | `ringBell`: `prepare`, then the second reading of the clock                                                                                                                                                                                |
+| `Claim`                                         | `claim` in `ringRecord.ts`                                                                                                                                                                                                                 |
+| `Play`, `PlayEnds`                              | `play` and `settle` in `ringBell`. A `settle` that fails leaves the row at `ringing`.                                                                                                                                                      |
+| `CrashAndRestart`                               | The process dies. Only the disk is left. `PRAGMA synchronous = FULL` in `database.ts` is why a claim survives.                                                                                                                             |
+| `Tick`, `SetClock`                              | What `LocalClock.minute` returns. A new time zone is a `SetClock`. A sleep is several `Tick` steps with no other step between them.                                                                                                        |
 
 ## Read an unexpected failure
 
@@ -148,6 +149,7 @@ A bug that needs more minutes, clock changes, crashes, or publishes than these i
 ## Not covered
 
 - Time inside a minute. The two-second wait, the five-second look, and the length of a sound are not modelled, and the model never says that a bell rings soon. A bell may start just after its minute, when the clock moves between the second reading and the sound.
+- Two sounds at once. The model has one bell in hand at a time, because the `speaker` permit in `bellEngine.ts` allows no more. The model takes the permit as given, and a test checks it.
 - Whether every bell of a minute gets its turn, and the order that `place` keeps. The model lets Genta pick any waiting bell, so the rules hold for every order. Tests cover both.
 - The first look ever, with no saved position. The model starts just after it.
 - Which sound plays, the `problem` on a ring, `health`, and `day`. So the rules say that a row exists, not that a screen shows it.

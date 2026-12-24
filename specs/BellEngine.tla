@@ -279,6 +279,10 @@ Look ==
 
 \* A `waiting` ring of the minute of the last look gets its turn. That cuts off a bell of another
 \* minute. The code goes through the rings in order, and here the order is free.
+\*
+\* The code cuts the older sound first, and the new bell waits until that sound has stopped and its
+\* end is written. Both are one step here. While the older sound goes on, this step has not happened,
+\* and every other step still can.
 Pick ==
     /\ minute # NoMinute
     /\ ringer.step = "idle" \/ ringer.minute # minute
@@ -456,6 +460,11 @@ NoRealBellLost ==
 \* that the last catch-up found too old to record.
 NoRealBellLostEarly == real <= Start + Limit => NoRealBellLost
 
+\* Not promised by the design. No bell is missed while an older sound still plays.
+NeverMissedBehindASound ==
+    ~(/\ HasCaughtUp /\ speaker /\ ringer.step = "playing"
+      /\ \E m \in Minute : ringer.minute < m /\ m < clock /\ HasWaiting(ring, m))
+
 \* Not promised by the design. A ring that says `rang` made its sound in its true minute or later.
 RangOnItsDay ==
     (HasCaughtUp /\ clock = real) =>
@@ -493,6 +502,7 @@ NeverMeetsWaiting ==
 OnlyFarJumps == clockSets' = clockSets \/ clock' < clock - Limit \/ clock + Limit < clock'
 OnlyShortSetBacks == clock - Limit <= clock'
 StopsOnceSet == clockSets > 0 => clock' = clock
+SoundStartsAtOnce == ringer.step \in {"claim", "claimed"} => clock' = clock
 
 (***************************************************************************)
 (* Weeks for the configs.                                                  *)
