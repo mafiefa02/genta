@@ -4,9 +4,9 @@ import * as Schema from "effect/Schema";
 import type * as Scope from "effect/Scope";
 
 /** The name of a file in Genta's sounds folder. It is never a path. */
-export const SoundFile = Schema.String.check(Schema.isPattern(/^[^/\\]*[^/\\.][^/\\]*$/)).pipe(
-  Schema.brand("SoundFile"),
-);
+export const SoundFile = Schema.String.check(
+  Schema.isPattern(/^[^/\\:\p{Cc}]*[^/\\:\p{Cc}.][^/\\:\p{Cc}]*$/u),
+).pipe(Schema.brand("SoundFile"));
 export type SoundFile = typeof SoundFile.Type;
 
 /** `null` is the bell that ships with Genta. */

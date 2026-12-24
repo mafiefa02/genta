@@ -6,7 +6,7 @@ import * as Layer from "effect/Layer";
 import * as Order from "effect/Order";
 import * as Schema from "effect/Schema";
 import * as SqlClient from "effect/sql/SqlClient";
-import type { SqlError } from "effect/sql/SqlError";
+import type * as SqlError from "effect/sql/SqlError";
 import * as SqlSchema from "effect/sql/SqlSchema";
 import * as Struct from "effect/Struct";
 
@@ -92,7 +92,7 @@ const bellsBetween = (week: Week, after: LocalMinute, until: LocalMinute) => {
 
 const shiftDays = (minute: LocalMinute, days: number) => addMinutes(minute, days * 24 * 60);
 
-export type RecordError = SqlError | Schema.SchemaError;
+export type RecordError = SqlError.SqlError | Schema.SchemaError;
 
 /** What rings, what rang, and what was missed. */
 export class RingRecord extends Context.Service<
@@ -109,15 +109,18 @@ export class RingRecord extends Context.Service<
     >;
     readonly waiting: (minute: LocalMinute) => Effect.Effect<ReadonlyArray<Ring>, RecordError>;
     /** Says why a waiting ring has not rung yet. */
-    readonly note: (ring: Ring, problem: Problem) => Effect.Effect<void, SqlError>;
+    readonly note: (ring: Ring, problem: Problem) => Effect.Effect<void, SqlError.SqlError>;
     /** Succeeds with `true` for one caller only. The sound may start only after that. */
-    readonly claim: (ring: Ring, problem: Problem | null) => Effect.Effect<boolean, SqlError>;
+    readonly claim: (
+      ring: Ring,
+      problem: Problem | null,
+    ) => Effect.Effect<boolean, SqlError.SqlError>;
     readonly settle: (
       ring: Ring,
       state: "rang" | "interrupted" | "failed",
-    ) => Effect.Effect<void, SqlError>;
+    ) => Effect.Effect<void, SqlError.SqlError>;
     /** Closes the rings that a crash or a failed write left as `ringing`. */
-    readonly interruptRinging: Effect.Effect<void, SqlError>;
+    readonly interruptRinging: Effect.Effect<void, SqlError.SqlError>;
     /** Makes the schedule live from the next minute on. */
     readonly publish: (
       id: ScheduleId,
@@ -162,6 +165,7 @@ export class RingRecord extends Context.Service<
       const recordBells = Effect.fnUntraced(function* (
         bells: ReadonlyArray<ComingBell>,
         recorded: ReadonlyArray<Ring>,
+        now: LocalMinute,
       ) {
         const ringsByMinute = Arr.groupBy(recorded, (ring) => ring.minute);
         for (const due of Object.values(Arr.groupBy(bells, (bell) => bell.minute))) {
@@ -182,7 +186,10 @@ export class RingRecord extends Context.Service<
               const state = isClaimed ? "withdrawn" : "waiting";
               yield* sql`INSERT INTO ring ${sql.insert({ ...bell, place, state })}`;
             } else if (!isClaimed) {
-              yield* sql`UPDATE ring SET state = 'waiting', place = ${place} WHERE id = ${ring.id}`;
+              // This minute has its chance again. For a minute in the past, the problem is still the
+              // only known reason.
+              const problem = ring.minute === now ? null : ring.problem;
+              yield* sql`UPDATE ring SET state = 'waiting', place = ${place}, problem = ${problem} WHERE id = ${ring.id}`;
             }
           }
         }
@@ -224,6 +231,7 @@ export class RingRecord extends Context.Service<
           yield* recordBells(
             bellsBetween(week, after, now),
             yield* ringsBetween({ after, until: now }),
+            now,
           );
 
           const returnTo = hasReturned ? null : jumpedFar ? position : setAside;
