@@ -31,7 +31,14 @@ const LAST_TIME = LocalTime.make("23:59");
 const Problem = Schema.Literals(["no-speaker", "sound-unplayable", "player-failed"]);
 export type Problem = typeof Problem.Type;
 
-const RingState = Schema.Literals(["waiting", "ringing", "rang", "interrupted", "failed"]);
+const RingState = Schema.Literals([
+  "waiting",
+  "withdrawn",
+  "ringing",
+  "rang",
+  "interrupted",
+  "failed",
+]);
 type RingState = typeof RingState.Type;
 
 const Ring = Schema.Struct({
@@ -51,22 +58,25 @@ const EngineRow = Schema.Struct({
   live_week: WeekJson,
   /** The last minute that has been caught up. It is `null` until the first look. */
   position: Schema.NullOr(LocalMinute),
-  /** The position before the clock went back by more than `HISTORY_DAYS`. */
+  /** The position before the clock jumped by more than `HISTORY_DAYS`. */
   return_to: Schema.NullOr(LocalMinute),
 });
 
 type ComingBell = Pick<Bell, "name" | "sound"> & { readonly minute: LocalMinute };
 
-type RingStatus = RingState | "missed";
+type RingStatus = Exclude<RingState, "withdrawn"> | "missed";
 
 const statusOf = ({ state, minute }: Ring, now: LocalMinute): RingStatus =>
-  state === "waiting" && minute < now ? "missed" : state;
+  state === "withdrawn" || (state === "waiting" && minute < now) ? "missed" : state;
 
 export type Day = {
   readonly rings: ReadonlyArray<Omit<Ring, "state"> & { readonly status: RingStatus }>;
   /** The bells that are not in the record yet. Only today has any. */
   readonly coming: ReadonlyArray<ComingBell>;
 };
+
+const earliest = Order.min<LocalMinute>(Order.String);
+const latest = Order.max<LocalMinute>(Order.String);
 
 /** The bells of the week in the minutes after `after`, up to and including `until`. */
 const bellsBetween = (week: Week, after: LocalMinute, until: LocalMinute) => {
@@ -132,59 +142,87 @@ export class RingRecord extends Context.Service<
         Request: LocalDate,
         Result: Ring,
         execute: (date) =>
-          sql`SELECT * FROM ring WHERE minute BETWEEN ${`${date} 00:00`} AND ${`${date} 23:59`} ORDER BY minute, id`,
+          sql`SELECT * FROM ring WHERE minute BETWEEN ${`${date} 00:00`} AND ${`${date} 23:59`} ORDER BY minute, place, id`,
       });
 
       const waiting = SqlSchema.findAll({
         Request: LocalMinute,
         Result: Ring,
         execute: (minute) =>
-          sql`SELECT * FROM ring WHERE minute = ${minute} AND state = 'waiting' ORDER BY id`,
+          sql`SELECT * FROM ring WHERE minute = ${minute} AND state = 'waiting' ORDER BY place, id`,
       });
 
-      const minutesWithRings = SqlSchema.findAll({
+      const ringsBetween = SqlSchema.findAll({
         Request: Schema.Struct({ after: LocalMinute, until: LocalMinute }),
-        Result: Schema.Struct({ minute: LocalMinute }),
+        Result: Ring,
         execute: ({ after, until }) =>
-          sql`SELECT DISTINCT minute FROM ring WHERE minute > ${after} AND minute <= ${until}`,
+          sql`SELECT * FROM ring WHERE minute > ${after} AND minute <= ${until}`,
+      });
+
+      const recordBells = Effect.fnUntraced(function* (
+        bells: ReadonlyArray<ComingBell>,
+        recorded: ReadonlyArray<Ring>,
+      ) {
+        const ringsByMinute = Arr.groupBy(recorded, (ring) => ring.minute);
+        for (const due of Object.values(Arr.groupBy(bells, (bell) => bell.minute))) {
+          const unmatched = [...(ringsByMinute[due[0].minute] ?? [])];
+          const isClaimed = unmatched.some(
+            ({ state }) => state !== "waiting" && state !== "withdrawn",
+          );
+          if (!isClaimed && unmatched.some(({ state }) => state === "waiting")) continue;
+
+          for (const [place, bell] of due.entries()) {
+            const index = unmatched.findIndex(
+              ({ name, sound }) => name === bell.name && sound === bell.sound,
+            );
+            // Two bells of a minute can be equal, so a ring that has its bell leaves the list.
+            const [ring] = index === -1 ? [] : unmatched.splice(index, 1);
+            if (ring === undefined) {
+              // A minute that rang under a wrong date does not ring again, not even with a new bell.
+              const state = isClaimed ? "withdrawn" : "waiting";
+              yield* sql`INSERT INTO ring ${sql.insert({ ...bell, place, state })}`;
+            } else if (!isClaimed) {
+              yield* sql`UPDATE ring SET state = 'waiting', place = ${place} WHERE id = ${ring.id}`;
+            }
+          }
+        }
       });
 
       // The clock is read inside the transaction. A reading from before it could be older than the
       // position that a publish has just saved, and would look like a clock that was set back.
       const catchUp = Effect.gen(function* () {
         const now = yield* clock.minute;
-        const engine = yield* readEngine;
-        const { live_week: week } = engine;
+        const { live_week: week, position, return_to: setAside } = yield* readEngine;
 
-        const hasReturned =
-          engine.return_to !== null && shiftDays(engine.return_to, -HISTORY_DAYS) <= now;
-        const last = hasReturned ? engine.return_to : engine.position;
-        // A computer with an empty battery starts years in the past. Its record is still true, so
-        // it stays as it is until the clock returns.
-        const hasLeft = last !== null && now < shiftDays(last, -HISTORY_DAYS);
-
-        if (now !== engine.position) {
-          const wasSetBack = last !== null && now < last;
-          // Rings after `last` belong to a run of the clock under another date, and stay true. The
-          // current minute may hold rings of such a run too, and they may be from an old week.
-          const redoUntil = wasSetBack && !hasLeft ? last : now;
-          yield* sql`
-            DELETE FROM ring WHERE minute BETWEEN ${now} AND ${redoUntil} AND minute NOT IN (
-              SELECT minute FROM ring
-              WHERE minute BETWEEN ${now} AND ${redoUntil} AND state <> 'waiting'
-            )`;
-
-          const oldest = shiftDays(now, -HISTORY_DAYS);
-          const after =
-            last === null || wasSetBack ? addMinutes(now, -1) : last < oldest ? oldest : last;
-          const recorded = new Set(
-            Arr.map(yield* minutesWithRings({ after, until: now }), ({ minute }) => minute),
-          );
-          for (const bell of bellsBetween(week, after, now)) {
-            if (!recorded.has(bell.minute)) yield* sql`INSERT INTO ring ${sql.insert(bell)}`;
+        if (now !== position) {
+          const wasSetBack = position !== null && now < position;
+          if (wasSetBack) {
+            yield* sql`UPDATE ring SET state = 'withdrawn' WHERE minute >= ${now} AND state = 'waiting'`;
           }
 
-          const returnTo = hasLeft ? last : hasReturned ? null : engine.return_to;
+          // An empty battery or a wrong year moves the clock this far, and a correction moves it back.
+          const jumpedFar =
+            position !== null &&
+            (now < shiftDays(position, -HISTORY_DAYS) || shiftDays(position, HISTORY_DAYS) < now);
+          const hasReturned =
+            jumpedFar &&
+            setAside !== null &&
+            setAside <= shiftDays(now, HISTORY_DAYS) &&
+            (wasSetBack || position < setAside);
+
+          const last = hasReturned ? setAside : position;
+          const previous = addMinutes(now, -1);
+          const repeatsMinute = last === null || wasSetBack || now < last;
+          const after = latest(
+            repeatsMinute ? earliest(last ?? previous, previous) : last,
+            shiftDays(now, -HISTORY_DAYS),
+          );
+          yield* recordBells(
+            bellsBetween(week, after, now),
+            yield* ringsBetween({ after, until: now }),
+          );
+
+          const returnTo = hasReturned ? null : jumpedFar ? position : setAside;
           yield* sql`UPDATE engine SET position = ${now}, return_to = ${returnTo}`;
         }
 
@@ -194,24 +232,6 @@ export class RingRecord extends Context.Service<
           bellNextMinute: bellsBetween(week, now, addMinutes(now, 1)).length > 0,
         };
       }).pipe(sql.withTransaction);
-
-      const comingBells = Effect.fnUntraced(function* (
-        now: LocalMinute,
-        rings: ReadonlyArray<Ring>,
-      ) {
-        const { live_week: week, position } = yield* readEngine;
-        const today = dateOf(now);
-        const yesterdayEnd = toMinute(addDays(today, -1), LAST_TIME);
-        // A bell that the loop could not record yet still belongs here, or no list would show it.
-        const reached = position === null || position > now ? now : position;
-        // A minute that rang under a wrong clock does not ring again.
-        const recorded = new Set(Arr.map(rings, ({ minute }) => minute));
-        return bellsBetween(
-          week,
-          reached > yesterdayEnd ? reached : yesterdayEnd,
-          toMinute(today, LAST_TIME),
-        ).filter(({ minute }) => !recorded.has(minute));
-      });
 
       return RingRecord.of({
         catchUp,
@@ -243,13 +263,29 @@ export class RingRecord extends Context.Service<
 
         day: Effect.fn("RingRecord.day")(function* (date) {
           const now = yield* clock.minute;
-          const rings = yield* ringsOf(date);
+          const { live_week: week, position } = yield* readEngine;
+          // The loop may be behind the clock. A bell that it could not record yet is still to come,
+          // or no list would show it.
+          const reached = position === null ? now : earliest(position, now);
+          const rings = (yield* ringsOf(date)).filter(
+            ({ state, minute }) => state !== "withdrawn" || minute <= reached,
+          );
+          // A minute that rang under a wrong date does not ring again.
+          const recorded = new Set(Arr.map(rings, ({ minute }) => minute));
+          const yesterdayEnd = toMinute(addDays(date, -1), LAST_TIME);
           return {
             rings: Arr.map(rings, (ring) => ({
               ...Struct.omit(ring, ["state"]),
               status: statusOf(ring, now),
             })),
-            coming: date === dateOf(now) ? yield* comingBells(now, rings) : [],
+            coming:
+              date === dateOf(now)
+                ? bellsBetween(
+                    week,
+                    latest(reached, yesterdayEnd),
+                    toMinute(date, LAST_TIME),
+                  ).filter(({ minute }) => !recorded.has(minute))
+                : [],
           };
         }, sql.withTransaction),
       });
