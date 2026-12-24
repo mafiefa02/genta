@@ -14,13 +14,12 @@ const page = Electron.app.isPackaged
   ? NodePath.join(__dirname, "../ui/index.html")
   : NodePath.join(__dirname, "../../ui/dist/index.html");
 
-// The page's own background in apps/ui/src/index.css, as Electron needs it in hex.
+// Must equal the page background in apps/ui/src/index.css, or the window flashes as it opens.
 const background = () => (Electron.nativeTheme.shouldUseDarkColors ? "#171717" : "#ffffff");
 
 const createWindow = () => {
   const window = new Electron.BrowserWindow({
     title: "Genta",
-    // Fits a 1024x768 screen above the Windows taskbar.
     width: 960,
     height: 680,
     minWidth: 800,
@@ -41,7 +40,6 @@ const createWindow = () => {
   return window;
 };
 
-/** Owns Genta's only window. `open` creates it, or brings it forward when it exists. */
 export const makeMainWindow = Effect.gen(function* () {
   const devUrl = yield* Config.option(Config.String("GENTA_UI_DEV_URL"));
   let current: Electron.BrowserWindow | undefined;

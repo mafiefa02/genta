@@ -4,7 +4,6 @@ import { defineConfig } from "vite-plus";
 const GENERATED = ["**/dist/**", "**/dist-electron/**", "**/release/**", "pnpm-lock.yaml"];
 const TESTS = "**/*.test.ts";
 
-/** Effect rules that `strict` leaves off. The bell needs a clock that tests can move. */
 const EFFECT_SERVICES_OVER_GLOBALS = {
   "effecttsgo/any-unknown-in-error-context": "error",
   "effecttsgo/crypto-random-uuid": "error",
@@ -36,7 +35,6 @@ export default defineConfig({
     allowOnly: !process.env.CI,
   },
   staged: {
-    // In order, so lint reads the formatted file.
     "*": [
       "vp fmt --no-error-on-unmatched-pattern",
       "effect-tsgo vp lint --no-error-on-unmatched-pattern",
@@ -52,7 +50,6 @@ export default defineConfig({
     ignorePatterns: GENERATED,
     plugins: ["typescript", "unicorn", "oxc"],
     jsPlugins: ["./oxlint-plugin-genta/index.ts"],
-    // A rule is an error or it is off: warnings fail nothing, so nobody fixes them.
     categories: { correctness: "error", suspicious: "error", perf: "error" },
     options: { typeAware: true, typeCheck: true, reportUnusedDisableDirectives: "error" },
     rules: {
@@ -61,7 +58,6 @@ export default defineConfig({
       "effecttsgo/unstable-api-usage": "off",
       // Effect discriminates on `_tag`.
       "eslint/no-underscore-dangle": "off",
-      // Asks for a brand type argument on every Schema class.
       "effecttsgo/schema-class-missing-brand": "off",
       "genta/namespace-node-imports": "error",
       "genta/no-inline-schema-compile": "error",
@@ -99,9 +95,9 @@ export default defineConfig({
         },
       },
       {
-        // Oxlint hands rules untyped syntax nodes. Each rule checks `type` before it narrows one.
         files: ["oxlint-plugin-genta/**"],
         rules: {
+          // Ported rules narrow syntax nodes from `unknown` after checking `type`.
           "typescript/no-unsafe-type-assertion": "off",
           "unicorn/consistent-function-scoping": "off",
         },

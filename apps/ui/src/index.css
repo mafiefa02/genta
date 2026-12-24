@@ -4,7 +4,6 @@
   color-scheme: light dark;
 }
 
-/* apps/desktop/src/mainWindow.ts paints the window in the same two colors before the page loads. */
 body {
   @apply bg-white text-neutral-900 dark:bg-neutral-900 dark:text-neutral-100;
 }

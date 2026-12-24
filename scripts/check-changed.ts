@@ -1,8 +1,3 @@
-// The command to run before a push: format, lint, types and unused code for the whole repo,
-// then only the tests that reach a changed file. CI runs everything.
-//
-//   pnpm check:changed          compare with the merge base of `origin/main`
-//   pnpm check:changed <ref>    compare with the merge base of <ref>
 import * as NodeChildProcess from "node:child_process";
 
 const base = NodeChildProcess.execFileSync(

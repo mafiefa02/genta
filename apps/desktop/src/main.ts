@@ -37,8 +37,7 @@ const makeTray = (open: () => void) =>
     (tray) => Effect.sync(() => tray.destroy()),
   );
 
-/** Resolves on the first quit, and holds that quit until the main scope has closed. */
-const quitRequested = Effect.callback<void>((resume) => {
+const holdUntilQuit = Effect.callback<void>((resume) => {
   Electron.app.on("before-quit", (event) => {
     event.preventDefault();
     resume(Effect.void);
@@ -53,8 +52,8 @@ const main = Effect.gen(function* () {
 
   Electron.app.setAppUserModelId(APP_ID);
   Electron.Menu.setApplicationMenu(null);
-  // Trades about 13 MB more with the window open for 7 MB less in the tray (measured on macOS),
-  // where Genta spends its day.
+  // Costs about 13 MB with the window open and saves 7 MB in the tray, where Genta spends its day
+  // (measured on macOS).
   Electron.app.disableHardwareAcceleration();
   // Without a listener, Electron quits when the last window closes.
   Electron.app.on("window-all-closed", () => {});
@@ -66,7 +65,7 @@ const main = Effect.gen(function* () {
   Electron.app.on("second-instance", open);
   yield* makeTray(open);
   open();
-  yield* quitRequested;
+  yield* holdUntilQuit;
 }).pipe(
   Effect.scoped,
   Effect.tapCause((cause) => Effect.logError(cause)),

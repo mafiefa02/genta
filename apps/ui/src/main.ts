@@ -4,5 +4,6 @@ import * as BrowserHost from "effect/ui/html/BrowserHost";
 
 import { App } from "./App.ts";
 
-// index.html has the element.
-BrowserHost.mount(App, {}, document.getElementById("app")!).pipe(Layer.launch, Effect.runFork);
+const root = document.getElementById("app");
+if (root === null) throw new Error("index.html has no #app element.");
+BrowserHost.mount(App, {}, root).pipe(Layer.launch, Effect.runFork);

@@ -6,7 +6,6 @@ allowBuilds:
   # Only for Squirrel installers, which Genta does not build.
   electron-winstaller: false
 
-# Vite+, @effect/tsgo and Effect ship in step. Bump them together, in one commit.
 catalog:
   "@effect/platform-node": 4.2.2
   "@effect/vitest": 4.2.2
@@ -19,5 +18,5 @@ catalog:
   vite-plus: 1.11.1
 
 overrides:
-  # One Vite for the whole workspace: the Tailwind plugin would bring its own.
+  # Without this, the test tools install a second Vite.
   vite: "catalog:"

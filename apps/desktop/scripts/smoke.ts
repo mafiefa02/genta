@@ -1,7 +1,6 @@
 // oxlint-disable eslint/no-await-in-loop -- each loop polls a running app, one question at a time
-// Drives a real Genta the way a user does and reports its memory. Without options it runs the
-// built app unpackaged. `--executable <Genta.exe>` runs an installed one. Switches after `--` go to
-// Chromium, to compare their memory: `node scripts/smoke.ts -- --in-process-gpu`.
+// Without options this runs the built app unpackaged. `--executable <Genta.exe>` runs an installed
+// one. Switches after `--` go to Chromium, to compare their memory.
 import * as Schema from "effect/Schema";
 import * as NodeChildProcess from "node:child_process";
 import * as NodeEvents from "node:events";
@@ -13,11 +12,8 @@ import * as NodeUtil from "node:util";
 
 import { electronExecutable } from "./electronExecutable.ts";
 
-/**
- * Megabytes for the whole process tree. Enforced on Windows only, the one platform Genta ships
- * for. The number is private bytes there and physical footprint on macOS.
- */
-const BUDGET_MB = { window: 400, tray: 250 };
+// Private bytes of the whole process tree. The first run in CI measured 92 and 64.
+const WINDOWS_BUDGET_MB = { window: 150, tray: 100 };
 
 const PAGE_TEXT = "Genta";
 const STEP_MS = 30_000;
@@ -35,7 +31,6 @@ const userDataDir = NodeFS.mkdtempSync(NodePath.join(NodeOS.tmpdir(), "genta-smo
 const { ELECTRON_RUN_AS_NODE: _runAsNode, ...inheritedEnv } = process.env;
 const env = { ...inheritedEnv, GENTA_USER_DATA_DIR: userDataDir };
 
-/** Asks until there is an answer. The deadline keeps a broken app from hanging CI. */
 const waitFor = async <A>(what: string, ask: () => Promise<A | undefined>): Promise<A> => {
   const deadline = Date.now() + STEP_MS;
   let lastError: unknown;
@@ -50,8 +45,6 @@ const waitFor = async <A>(what: string, ask: () => Promise<A | undefined>): Prom
   }
   throw new Error(`Timed out waiting for ${what}.`, { cause: lastError });
 };
-
-// Processes
 
 type Process = {
   readonly pid: number;
@@ -119,20 +112,19 @@ const unixProcesses = (): ReadonlyArray<Process> =>
 
 const allProcesses = isWindows ? windowsProcesses : unixProcesses;
 
-/** Every process this script has caused, so cleanup touches these and nothing else. */
-const started = new Map<number, Process>();
+// Cleanup may kill only these: the user's own Electron apps run beside this script.
+const ownProcesses = new Map<number, Process>();
 
 const processTree = (root: number): ReadonlyArray<Process> => {
   const all = allProcesses();
   const tree = all.filter((each) => each.pid === root);
-  // The list grows while it is walked, which reaches every generation.
   for (const parent of tree) tree.push(...all.filter((each) => each.parentPid === parent.pid));
-  for (const each of tree) started.set(each.pid, each);
+  for (const each of tree) ownProcesses.set(each.pid, each);
   return tree;
 };
 
 const survivors = () =>
-  allProcesses().filter((each) => started.get(each.pid)?.command === each.command);
+  allProcesses().filter((each) => ownProcesses.get(each.pid)?.command === each.command);
 
 const kindOf = ({ command }: Process) => {
   const [, type] = /--type=([\w-]+)/.exec(command) ?? [];
@@ -153,7 +145,6 @@ const windowsMemory = (tree: ReadonlyArray<Process>): ReadonlyArray<Memory> => {
       return [pid, size];
     }),
   );
-  // A helper can end between the two questions.
   return tree.flatMap((each) => {
     const size = bytes.get(String(each.pid));
     return size === undefined ? [] : [{ process: each, megabytes: Number(size) / 1024 ** 2 }];
@@ -178,7 +169,6 @@ const memoryOf = isWindows ? windowsMemory : macMemory;
 const total = (memory: ReadonlyArray<Memory>) =>
   memory.reduce((sum, each) => sum + each.megabytes, 0);
 
-/** Memory once two readings two seconds apart agree within 2%, or after ten readings. */
 const settledMemory = async (root: number) => {
   let memory = memoryOf(processTree(root));
   for (let reading = 1; reading < 10; reading += 1) {
@@ -189,8 +179,6 @@ const settledMemory = async (root: number) => {
   }
   return memory;
 };
-
-// DevTools
 
 const decodeTargets = Schema.decodeUnknownSync(
   Schema.Array(
@@ -254,7 +242,6 @@ const visiblePage = (address: string) =>
     return text.startsWith("visible") && text.includes(PAGE_TEXT) ? page : undefined;
   });
 
-/** On Windows this is the message that the X button sends. Elsewhere DevTools closes the page. */
 const closeWindow = async (pid: number, address: string, pageId: string) => {
   if (isWindows) {
     const answer = powershell(`(Get-Process -Id ${pid}).CloseMainWindow()`).trim();
@@ -276,8 +263,6 @@ const exitOf = async (child: NodeChildProcess.ChildProcess, what: string) => {
     throw new Error(`${what} exited with ${child.exitCode ?? child.signalCode}.`);
   }
 };
-
-// Report
 
 const measure = async (state: string, root: number, budget: number) => {
   const memory = await settledMemory(root);
@@ -319,7 +304,7 @@ try {
   const address = await devToolsAddress(child);
   const page = await visiblePage(address);
   console.log("ok: the window opens and shows its page");
-  const open = await measure("Window open", pid, BUDGET_MB.window);
+  const open = await measure("Window open", pid, WINDOWS_BUDGET_MB.window);
 
   await closeWindow(pid, address, page.id);
   await waitFor("the renderer to end", async () => {
@@ -327,7 +312,7 @@ try {
     if (tree.length === 0) throw new Error("Closing the window ended the app.");
     return tree.some(isRenderer) ? undefined : true;
   });
-  const tray = await measure("In the tray", pid, BUDGET_MB.tray);
+  const tray = await measure("In the tray", pid, WINDOWS_BUDGET_MB.tray);
   if (tray.memory.some((each) => isRenderer(each.process))) {
     throw new Error("A renderer came back in the tray.");
   }
@@ -352,7 +337,6 @@ try {
   if (child.pid !== undefined && child.exitCode === null) processTree(child.pid);
   second?.kill();
   child.kill();
-  // Chromium's helpers end with the main process, but not in the same instant.
   await waitFor("the app's processes to end", async () =>
     survivors().length === 0 ? true : undefined,
   ).catch(() => {

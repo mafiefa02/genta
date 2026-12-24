@@ -17,7 +17,6 @@
     "types": ["node"],
     "plugins": [
       {
-        // Options only. The rules run as effecttsgo/* in the lint block of vite.config.ts.
         "name": "@effect/language-service",
         "diagnostics": false,
         "namespaceImportPackages": ["@effect/platform-node", "effect"]
