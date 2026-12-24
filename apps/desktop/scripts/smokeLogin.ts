@@ -5,7 +5,10 @@ const LABEL = "Jalankan saat Windows dimulai";
 
 const expectCheckbox = async (app: App, checked: boolean) => {
   if ((await app.trayCheckbox(LABEL)) !== checked) {
-    throw new Error(`"${LABEL}" is ${checked ? "off" : "on"} in the tray menu.`);
+    const { command, approved } = readLoginEntry();
+    throw new Error(
+      `The checkbox is ${checked ? "off" : "on"}. The entry is ${command} (${approved}).`,
+    );
   }
 };
 

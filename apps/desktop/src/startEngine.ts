@@ -1,3 +1,5 @@
+import * as Clock from "effect/Clock";
+import * as DateTime from "effect/DateTime";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
 import * as Semaphore from "effect/Semaphore";
@@ -13,6 +15,18 @@ import { showProblem } from "./showProblem.ts";
 // in `health`. The engine repeats this look, and a repeat in the same minute changes nothing.
 const firstLook = Layer.effectDiscard(Effect.flatMap(RingRecord, (record) => record.catchUp));
 
+// Electron's main process keeps the time zone that it started with, also for `Intl`. When this
+// variable changes, Node asks Windows again.
+const currentZone = Effect.sync(() => {
+  delete process.env.TZ;
+  return DateTime.zoneMakeLocal();
+});
+
+const layerClock = Layer.succeed(
+  LocalClock,
+  LocalClock.make({ millis: Clock.currentTimeMillis, zone: currentZone }),
+);
+
 /** The running bell engine. It fails when no bell could ring. */
 export const layerEngine = (databaseFile: string) =>
   BellEngine.layer.pipe(
@@ -20,7 +34,7 @@ export const layerEngine = (databaseFile: string) =>
     Layer.provideMerge(RingRecord.layer),
     Layer.provideMerge(Schedules.layer),
     Layer.provideMerge(layerDatabase(databaseFile)),
-    Layer.provideMerge(LocalClock.layer),
+    Layer.provideMerge(layerClock),
   );
 
 const oneDialog = Semaphore.makeUnsafe(1);
