@@ -2,7 +2,7 @@
 # Model-checks the bell engine with TLC, one run per .cfg in this folder. Each .cfg says on its
 # "EXPECT:" line how its run must end: "pass", or "fails <Rule>". Exits non-zero when any run ends
 # in another way.
-# Usage: specs/check.sh [config name or glob ...], such as: specs/check.sh 'hole-*'
+# Usage: specs/check.sh [config name or glob ...], such as: specs/check.sh 'limit-*'
 set -euo pipefail
 
 here="$(cd "$(dirname "$0")" && pwd)"

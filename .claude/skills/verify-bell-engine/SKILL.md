@@ -17,10 +17,10 @@ The model is written by hand. It does not read the code, so a change to the code
 It does if it changes a row of the coverage table below. That means what a look writes or deletes, which position it goes on from, what one transaction holds, when a ring is claimed, or what `publish` does.
 
 ```sh
-git diff 0df1f4b -- apps/desktop/src/bells/ringRecord.ts apps/desktop/src/bells/bellEngine.ts apps/desktop/src/bells/database.ts docs/bell-engine.md
+git diff 80f95cd -- apps/desktop/src/bells/ringRecord.ts apps/desktop/src/bells/bellEngine.ts apps/desktop/src/bells/database.ts docs/bell-engine.md
 ```
 
-**The model was last confirmed against the code at commit `0df1f4b`.** Move this commit forward, here and in the command, only after you have checked that the table and the model describe the code at the new commit.
+**The model was last confirmed against the code at commit `80f95cd`.** Move this commit forward, here and in the command, only after you have checked that the table and the model describe the code at the new commit.
 
 ## Run it
 
@@ -45,7 +45,9 @@ Read every trace with the pstack `/statechart` skill. It retells the shortest pa
 | `Recorded`                | Rule 2, by the clock that Windows shows. Each bell that was due in the last 31 days has a row.                                                             |
 | `NothingForgotten`        | Rule 2, by the true time. Once the clock is right, each bell that was due while the clock was right has a row, even when the clock was wrong in between.   |
 | `NoRealBellLost`          | Rule 2, by the true time, for a week that does not change. Each bell of the last 31 days has a row, even when the clock was wrong at the time of the bell. |
+| `NoRealBellLostEarly`     | The same, for as long as the true time is within 31 days of the first look.                                                                                |
 | `NothingInvented`         | After an empty battery, the record names no bell that was not due.                                                                                         |
+| `NothingAddedToThePast`   | The same for the minutes before the one on the clock, whether the clock is right or not. Only two `limit-*` configs use it, and both break it.             |
 | `GetsItsChance`           | A due bell whose minute is on the clock can still ring, unless its minute already rang.                                                                    |
 | `OnlyPublishedBellsRing`  | Rule 3. Genta claims only bells that were due under the last published week.                                                                               |
 
@@ -59,31 +61,36 @@ The rules look only at moments when Genta has caught up with the clock.
 
 ## The configs
 
-| Configs      | Expect | What they show                                                                                                               |
-| ------------ | ------ | ---------------------------------------------------------------------------------------------------------------------------- |
-| `built-*`    | pass   | What the engine keeps.                                                                                                       |
-| `break-*`    | fails  | Deliberate bugs, at least one for each rule. Those that start with "An old hole" bring back a hole that the engine once had. |
-| `hole-*`     | fails  | Open holes in the engine.                                                                                                    |
-| `proposed-*` | pass   | A change that is not built, and that closes `hole-short-correction`.                                                         |
-| `limit-*`    | fails  | Known limits. `docs/bell-engine.md` accepts all of them but `limit-unseen-set-back`, which Genta cannot see.                 |
-| `can-*`      | fails  | Not rules. They prove that the model reaches the cases that matter.                                                          |
+| Configs   | Expect | What they show                                                                                                               |
+| --------- | ------ | ---------------------------------------------------------------------------------------------------------------------------- |
+| `built-*` | pass   | What the engine keeps.                                                                                                       |
+| `break-*` | fails  | Deliberate bugs, at least one for each rule. Those that start with "An old hole" bring back a hole that the engine once had. |
+| `limit-*` | fails  | Known limits. The next section lists them.                                                                                   |
+| `can-*`   | fails  | Not rules. They prove that the model reaches the cases that matter.                                                          |
 
 The first line of each `.cfg` says what it is about.
 
-### The open holes
+### The known limits
 
-A jump of more than 31 days sets the old position aside. Only another jump of more than 31 days uses it. A shorter correction leaves out the bells between the old position and the corrected clock:
+These configs expect a failure that the engine accepts. Most of them need a jump of more than 31 days, and the engine takes no further changes for those.
 
-- `hole-short-correction`. The computer is off for two days and starts with a clock that is 30 days ahead of the true time. That is a jump of 32 days, and the correction is one of 30. The missed bells of the days off have no row.
-- `hole-correction-in-steps`. Genta runs all the time. The clock jumps 41 days ahead, and somebody corrects it by 18 days and then by 23.
-
-The proposed change is `ReturnsByShortJump`. A clock that is set back by 31 days or less also goes on from the position that was set aside, when that position is earlier and at most 31 days away. It closes `hole-short-correction`, and the story of `hole-correction-in-steps` above. That config still fails with the change, because its bounds also allow a first step of more than 31 days that lands far from the old position. The change does not help after a gap of more than 31 days either.
-
-When the engine takes the change, make it the only behaviour of `HasReturned`. Turn `hole-short-correction` into a `break-*` config, and `hole-correction-in-steps` into a `limit-*` config.
+| Config                              | What goes wrong                                                                                                                                                  |
+| ----------------------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `limit-rang-on-wrong-day`           | A bell that rang under a wrong date is silent on the true one.                                                                                                   |
+| `limit-removed-bell-shows`          | After a clock change and a publish, the record can name a bell that was not due.                                                                                 |
+| `limit-silent-after-far-jump`       | The clock jumps far and returns within the minute of a waiting bell. The bell is recorded, and it stays silent.                                                  |
+| `limit-far-jumps-lose-a-bell`       | Two far jumps in a row, and a missed bell has no row.                                                                                                            |
+| `limit-far-jumps-invent-a-bell`     | Two far jumps in a row, and the record names a bell that never was.                                                                                              |
+| `limit-long-gap-and-wrong-date`     | The computer was off for more than 31 days and starts with a wrong date. A missed bell has no row.                                                               |
+| `limit-first-step-lands-far`        | A wrong date is corrected in steps. The first step is longer than 31 days and lands far from the old position. A missed bell has no row.                         |
+| `limit-wrong-date-for-long`         | Genta runs for more than 31 days under a far wrong date, and short steps correct it. Missed bells have no row. `docs/bell-engine.md` does not list this one yet. |
+| `limit-holiday-then-far-set-back`   | A gap of more than 31 days, a publish, and a clock set far back. A recorded minute gets a missed bell of the new week.                                           |
+| `limit-holiday-then-short-set-back` | The same with a set-back of 31 days or less that lands within 31 days of the position before the gap.                                                            |
+| `limit-unseen-set-back`             | The clock went back and forth again before Genta looked, and Genta cannot see that.                                                                              |
 
 ### Why a catch-up skips a minute that has a waiting ring
 
-`can-meet-waiting-minute` proves that `recordBells` needs its `continue`. After a gap of more than 31 days, a position stays set aside. When the clock is then set back by more than 31 days, the catch-up goes over minutes that are already recorded. Without the `continue`, the new week adds missed bells beside the old ones. No rule above notices that, so do not remove the line because the check still passes.
+`can-meet-waiting-minute` shows that `recordBells` needs its `continue`. After a gap of more than 31 days, a position stays set aside. When the clock is then set back, the catch-up can go over minutes that are already recorded. The `continue` keeps the new week from adding a missed bell to a minute that has a waiting ring. It cannot protect a minute that had no bell, which is what the two `limit-holiday-*` configs show. No rule notices when the line is gone, so do not remove it because the check still passes.
 
 ## Coverage
 
@@ -132,8 +139,9 @@ One action is one transaction, one statement, or one step of the player.
 | `built-true-time`                            | 3                    | 1                   | every week                       | 2             | 1       | 1         |
 | `built-battery`                              | 7, with a limit of 2 | 1                   | every week with one ring at most | 2             | 0       | 1         |
 | `built-long-jumps`, `built-long-jumps-awake` | 6, with a limit of 2 | 1                   | every week with one ring at most | 2             | 0       | 0         |
+| `built-correction-in-steps`                  | 6, with a limit of 2 | 1                   | every week with one ring at most | 3             | 0       | 0         |
 
-The limit stands for the 31 days of `HISTORY_DAYS`. The other configs have no limit, because it is larger than their number of minutes. The bounds of the `hole-*`, `limit-*`, and `break-*` configs are in the files. They only have to reach one failure.
+The limit stands for the 31 days of `HISTORY_DAYS`. The other configs have no limit, because it is larger than their number of minutes. The bounds of the `limit-*`, `break-*`, and `can-*` configs are in the files. They only have to reach one failure.
 
 A bug that needs more minutes, clock changes, crashes, or publishes than these is out of reach. So is a mix that no config has, such as a crash while the battery is empty.
 

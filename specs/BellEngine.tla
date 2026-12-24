@@ -36,7 +36,6 @@ CONSTANTS
     CountUnseenSetBack, \* TRUE: ask more of Genta than it can see. See Tick.
     LooksAtOnce,        \* TRUE: Genta looks after every move of the clock, so it never sleeps
     HasDraft,           \* TRUE: a week is saved first, and publish copies what was saved
-    ReturnsByShortJump, \* TRUE: a proposed change that is not built. It closes hole-short-correction.
     Bug                 \* "none", or the name of one deliberate bug
 
 Minute == 0..(Minutes - 1)
@@ -91,13 +90,16 @@ JumpedFar(now) ==
     /\ Bug # "nothingSetAside"
     /\ now < position - Limit \/ position + Limit < now
 
-\* The jump lands within Limit of the position that was set aside, or passes it.
+\* The clock is back within Limit of the position that was set aside, or past it.
 HasReturned(now) ==
     /\ returnTo # NoMinute
     /\ returnTo <= now + Limit
-    /\ \/ Bug = "returnsAtAnyLook"
-       \/ JumpedFar(now) /\ (position < now => position < returnTo)
-       \/ ReturnsByShortJump /\ now < position /\ returnTo < position /\ now <= returnTo + Limit
+    /\ IF now < position
+         THEN \/ JumpedFar(now)
+              \/ returnTo < position /\ now <= returnTo + Limit /\ Bug # "shortJumpNeverReturns"
+              \/ Bug = "returnsAtAnyLook"
+         ELSE \/ JumpedFar(now) /\ position < returnTo
+              \/ Bug = "returnsAtAnyLook"
 
 Lowest(a, b) == IF a < b THEN a ELSE b
 Highest(a, b) == IF a < b THEN b ELSE a
@@ -432,6 +434,12 @@ NothingInvented ==
         \A m \in trueMinutes : \A b \in Bells :
             (m <= real /\ ring[m][b] # "none") => b \in trulyDue[m]
 
+\* The same without a true clock, for the minutes before the one on the clock.
+NothingAddedToThePast ==
+    HasCaughtUp =>
+        \A m \in trueMinutes : \A b \in Bells :
+            (m < clock /\ ring[m][b] # "none") => b \in trulyDue[m]
+
 \* A due bell whose minute is on the clock can still ring, unless its minute already rang.
 GetsItsChance ==
     (HasCaughtUp /\ \A b \in Bells : ring[clock][b] \notin Claimed) =>
@@ -444,8 +452,8 @@ NoRealBellLost ==
         \A m \in Minute : (Start < m /\ real - Limit < m /\ m <= real) =>
             \A b \in live[m] : ring[m][b] # "none"
 
-\* The same, for the first 31 days. After a longer gap, a small correction can always bring back a
-\* minute that the last catch-up found too old to record.
+\* The same, for the first 31 days. After a longer gap, a small correction can bring back a minute
+\* that the last catch-up found too old to record.
 NoRealBellLostEarly == real <= Start + Limit => NoRealBellLost
 
 \* Not promised by the design. A ring that says `rang` made its sound in its true minute or later.
@@ -481,8 +489,10 @@ NeverMeetsWaiting ==
         (After(clock) < m /\ m <= clock /\ clock # position) =>
             IsClaimed(ring, m) \/ ~HasWaiting(Withdrawn(clock), m)
 
-\* An action constraint for one config: nobody sets the clock by Limit or less.
+\* Action constraints, for the configs that show one kind of clock change alone.
 OnlyFarJumps == clockSets' = clockSets \/ clock' < clock - Limit \/ clock + Limit < clock'
+OnlyShortSetBacks == clock - Limit <= clock'
+StopsOnceSet == clockSets > 0 => clock' = clock
 
 (***************************************************************************)
 (* Weeks for the configs.                                                  *)
