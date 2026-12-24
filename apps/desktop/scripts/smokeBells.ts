@@ -93,6 +93,8 @@ type Options = {
 export const checkBells = async (options: Options) => {
   const { meter } = options;
   let { app } = options;
+  // Windows still plays the end of the sound before this check.
+  await NodeTimersPromises.setTimeout(SPEAKER_LAG_MS);
   const published = Date.now();
   const [rang, cut, missed] = await publishBells(app);
 
@@ -111,8 +113,11 @@ export const checkBells = async (options: Options) => {
   await sleepUntil(rang.start);
   await ringBecomes(app, rang.minute, "rang");
   const heard = meter?.firstSoundAfter(published);
-  if (meter !== undefined && (heard === undefined || heard < rang.start)) {
-    throw new Error("The speaker had no sound, or had it before the bell's minute.");
+  if (meter !== undefined && heard === undefined) throw new Error("The speaker stayed silent.");
+  if (heard !== undefined && heard < rang.start) {
+    throw new Error(
+      `The speaker had a sound ${heard - published} ms after the publish, and ${rang.start - heard} ms before the bell's minute.`,
+    );
   }
   const delay = heard === undefined ? "" : ` (first sound ${heard - rang.start} ms into it)`;
   await expectRing(app, { minute: rang.minute, status: "rang", problem: null });

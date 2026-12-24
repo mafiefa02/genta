@@ -151,15 +151,17 @@ const windowsMemory = (tree: ReadonlyArray<Process>): ReadonlyArray<Memory> => {
 // Not RSS: macOS compresses idle memory, and RSS then drops to a fifth at random. This is the
 // number that Activity Monitor shows.
 const macMemory = (tree: ReadonlyArray<Process>): ReadonlyArray<Memory> =>
-  tree.map((each) => {
-    const output = NodeChildProcess.execFileSync(
+  tree.flatMap((each) => {
+    const { stdout } = NodeChildProcess.spawnSync(
       "footprint",
       ["-f", "bytes", "-p", String(each.pid)],
       { encoding: "utf8", timeout: STEP_MS },
     );
-    const [, bytes] = /Footprint: (\d+) B/.exec(output) ?? [];
-    if (bytes === undefined) throw new Error(`footprint gave no number for ${each.pid}.`);
-    return { process: each, megabytes: Number(bytes) / 1024 ** 2 };
+    const [, bytes] = /Footprint: (\d+) B/.exec(stdout) ?? [];
+    if (bytes !== undefined) return [{ process: each, megabytes: Number(bytes) / 1024 ** 2 }];
+    // A helper process can end after the list of processes was read.
+    if (!allProcesses().some(({ pid }) => pid === each.pid)) return [];
+    throw new Error(`footprint gave no number for ${each.pid}.`);
   });
 
 const memoryOf = isWindows ? windowsMemory : macMemory;

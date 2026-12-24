@@ -14,6 +14,7 @@ Genta is a school bell app for Windows. Read [docs/plan.md](docs/plan.md) for th
 
 - Run `pnpm check:changed` before you push. It covers format, lint, types, unused code, and the tests your change reaches.
 - While you work, run `pnpm exec vp test run <file>` and `pnpm exec effect-tsgo vp check <file>`. Plain `vp check` and `vp lint` fail, because only `effect-tsgo` loads the Effect lint rules.
+- After a change to the bell engine, the sound player, the tray, or the login entry, follow [verify-genta](.claude/skills/verify-genta/SKILL.md) to drive the real app.
 - When a mistake has a shape in code, add a rule to `oxlint-plugin-genta` instead of a note here.
 
 ## Writing code
