@@ -17,9 +17,8 @@
 (* is off, and a slow Genta are all the same thing here: the clock moves   *)
 (* several times and Genta takes no step.                                  *)
 (*                                                                         *)
-(* The three change switches are proposals that close the holes. With all  *)
-(* three FALSE, this is the engine as built. `Bug` breaks it on purpose,   *)
-(* to show that each rule can fail.                                        *)
+(* `Bug` breaks the engine on purpose, to show that each rule can fail.    *)
+(* With "none", this is the engine as built.                               *)
 (***************************************************************************)
 EXTENDS Integers, FiniteSets
 
@@ -35,10 +34,9 @@ CONSTANTS
     HasRealTime,        \* TRUE: follow the true time, for the rules that need it
     OnlyFarBack,        \* TRUE: the clock is only ever set right, or back by more than Limit
     CountUnseenSetBack, \* TRUE: ask more of Genta than it can see. See Tick.
+    LooksAtOnce,        \* TRUE: Genta looks after every move of the clock, so it never sleeps
     HasDraft,           \* TRUE: a week is saved first, and publish copies what was saved
-    WithdrawNotDelete,  \* change 1: a clock set back withdraws rings and deletes none
-    RecordBesideClaimed,\* change 2: record a new bell in a minute that already rang
-    GoOnFromEither,     \* change 3: every far jump sets a position aside. It needs change 1.
+    ReturnsByShortJump, \* TRUE: a proposed change that is not built. It closes hole-short-correction.
     Bug                 \* "none", or the name of one deliberate bug
 
 Minute == 0..(Minutes - 1)
@@ -75,88 +73,76 @@ ghosts == <<published, duties, sounds, wrongBell>>
 counts == <<clockSets, crashes, publishes>>
 vars   == <<clock, real, speaker, disk, memory, ghosts, counts>>
 
-\* "none" means that the table has no row. "missed" exists only in a deliberate bug.
+\* "none" means that the table has no row. Besides these four, a row can be "waiting" or "withdrawn".
+\* "missed" exists only in a deliberate bug.
 Claimed == {"ringing", "rang", "interrupted", "failed"}
 
 Idle == [step |-> "idle", minute |-> NoMinute, bell |-> 0]
 
-\* A minute in which a ring is no longer `waiting`. The design keeps it whole.
-IsKept(rows, m) == \E b \in Bells : rows[m][b] \in Claimed
+\* A minute that rang, or tried to. It never rings again.
+IsClaimed(rows, m) == \E b \in Bells : rows[m][b] \notin {"none", "waiting", "withdrawn"}
 
 (***************************************************************************)
 (* Catching up: `catchUp` in ringRecord.ts, one transaction at the minute  *)
 (* `now`                                                                   *)
 (***************************************************************************)
 
-HasReturned(now) == returnTo # NoMinute /\ returnTo - Limit <= now
+JumpedFar(now) ==
+    /\ Bug # "nothingSetAside"
+    /\ now < position - Limit \/ position + Limit < now
 
-\* `last` in the code: the position that the catch-up goes on from.
-Last(now) == IF HasReturned(now) THEN returnTo ELSE position
-
-HasLeft(now) == now < Last(now) - Limit /\ Bug # "farBackDeletes"
-
-\* Change 3. A jump of more than Limit, either way, sets the old position aside. A later one that
-\* lands near that position, or passes it, goes on from it.
-JumpedFar(now) == now < position - Limit \/ position + Limit < now
-JumpedBackTo(now) ==
-    /\ JumpedFar(now)
+\* The jump lands within Limit of the position that was set aside, or passes it.
+HasReturned(now) ==
     /\ returnTo # NoMinute
     /\ returnTo <= now + Limit
-    /\ position < now => position < returnTo
+    /\ \/ Bug = "returnsAtAnyLook"
+       \/ JumpedFar(now) /\ (position < now => position < returnTo)
+       \/ ReturnsByShortJump /\ now < position /\ returnTo < position /\ now <= returnTo + Limit
 
 Lowest(a, b) == IF a < b THEN a ELSE b
 Highest(a, b) == IF a < b THEN b ELSE a
 
 \* The catch-up covers the minutes after this one, up to `now`.
 After(now) ==
-    LET last == IF GoOnFromEither
-                  THEN IF JumpedBackTo(now) THEN returnTo ELSE position
-                  ELSE Last(now)
-        \* A clock that was set back repeats the current minute.
-        most == IF now < last \/ (GoOnFromEither /\ now < position) THEN now - 1 ELSE now
+    LET last          == IF HasReturned(now) THEN returnTo ELSE position
+        repeatsMinute == now < position \/ now < last
     IN  IF Bug = "noCatchUp" THEN now - 1
-        ELSE Highest(Lowest(last, most), now - Limit)
+        ELSE Highest(IF repeatsMinute THEN Lowest(last, now - 1) ELSE last, now - Limit)
 
-\* The position that is set aside until the clock returns to it.
 ReturnTo(now) ==
-    IF GoOnFromEither
-      THEN IF JumpedBackTo(now) THEN NoMinute
-           ELSE IF JumpedFar(now) THEN position
-           ELSE returnTo
-    ELSE IF HasLeft(now) THEN Last(now)
-    ELSE IF HasReturned(now) THEN NoMinute
+    IF HasReturned(now) THEN NoMinute
+    ELSE IF JumpedFar(now) /\ (Bug = "forwardSetsNothingAside" => now < position) THEN position
     ELSE returnTo
 
-\* The last minute whose `waiting` rings the catch-up takes away, `redoUntil` in the code.
-RedoUntil(now) ==
-    IF WithdrawNotDelete THEN (IF now < position THEN Minutes ELSE now - 1)
-    ELSE IF now < Last(now) /\ ~HasLeft(now) THEN Last(now)
-    ELSE now
-
-\* The rings that stay, before the catch-up adds any.
-RowsLeft(now) ==
+\* The rings before the catch-up adds any. A clock that was set back withdraws the `waiting` rings
+\* from the current minute on.
+Withdrawn(now) ==
     [m \in Minute |-> [b \in Bells |->
-        IF m < now \/ RedoUntil(now) < m THEN ring[m][b]
-        ELSE IF Bug = "setBackDeletesRang" /\ now < position THEN "none"
+        IF Bug = "currentMinuteReplaced" /\ m = now /\ ~IsClaimed(ring, m) THEN "none"
+        ELSE IF now >= position \/ m < now \/ ring[m][b] = "none" THEN ring[m][b]
+        ELSE IF Bug = "setBackWithdrawsRang" THEN "withdrawn"
         ELSE IF ring[m][b] # "waiting" THEN ring[m][b]
-        ELSE IF WithdrawNotDelete THEN "withdrawn"
-        ELSE IF IsKept(ring, m) THEN "waiting"
-        ELSE "none"]]
+        ELSE IF Bug = "setBackDeletes" THEN "none"
+        ELSE IF Bug = "claimedMinuteStaysWaiting" /\ IsClaimed(ring, m) THEN "waiting"
+        ELSE "withdrawn"]]
+
+HasWaiting(rows, m) == \E b \in Bells : rows[m][b] = "waiting"
 
 \* One minute that the clock reached, under a week.
-Reach(rows, m, week) ==
+RecordBells(rows, m, week) ==
     [b \in Bells |->
         IF b \notin week[m] THEN rows[m][b]
-        ELSE IF IsKept(rows, m)
-            THEN IF RecordBesideClaimed /\ rows[m][b] = "none" THEN "withdrawn" ELSE rows[m][b]
-        \* A minute that already has rings is skipped.
-        ELSE IF \E other \in Bells : rows[m][other] \notin {"none", "withdrawn"} THEN rows[m][b]
+        ELSE IF IsClaimed(rows, m)
+            THEN IF rows[m][b] # "none" \/ Bug = "claimedMinuteSkipped" THEN rows[m][b]
+                 ELSE IF Bug = "claimedMinuteRingsNewBell" THEN "waiting"
+                 ELSE "withdrawn"
+        ELSE IF HasWaiting(rows, m) /\ Bug # "waitingMinuteRefilled" THEN rows[m][b]
         ELSE "waiting"]
 
 CaughtUp(now) ==
-    LET rows  == RowsLeft(now)
+    LET rows  == Withdrawn(now)
         after == [m \in Minute |->
-                    IF After(now) < m /\ m <= now THEN Reach(rows, m, live) ELSE rows[m]]
+                    IF After(now) < m /\ m <= now THEN RecordBells(rows, m, live) ELSE rows[m]]
     IN  IF now = position THEN ring
         ELSE IF Bug # "missedIsStored" THEN after
         ELSE [m \in Minute |-> [b \in Bells |->
@@ -187,6 +173,7 @@ ClockMoves(to, passed, truth) ==
 
 \* A minute goes by. Several in a row, with no step of Genta between them, are a sleep.
 Tick ==
+    /\ LooksAtOnce => position = clock
     /\ clock + 1 \in Minute
     /\ real + 1 \in Minute
     \* An empty battery leaves the clock years behind, so it never runs up to the old position.
@@ -197,6 +184,7 @@ Tick ==
 \* Somebody, Windows, or an empty clock battery sets the clock, wrongly or rightly. Of the minutes
 \* that a jump forward passes, only those that the clock never reached before count.
 SetClock ==
+    /\ LooksAtOnce => position = clock
     /\ clockSets < MaxClockSets
     /\ clockSets' = clockSets + 1
     /\ \E to \in Minute \ {clock} :
@@ -405,6 +393,9 @@ Spec == Init /\ [][Next]_vars
 
 NeverTwice == ~twice
 
+\* For RenamedWeeks, where bell 2 is bell 1 under a new name.
+NeverTwiceUnderANewName == \A m \in Minute : ~({<<m, 1>>, <<m, 2>>} \subseteq sounded)
+
 \* No sound starts before its claim is on disk.
 ClaimedBeforeSound ==
     ringer.step = "playing" => ring[ringer.minute][ringer.bell] = "ringing"
@@ -443,8 +434,19 @@ NothingInvented ==
 
 \* A due bell whose minute is on the clock can still ring, unless its minute already rang.
 GetsItsChance ==
-    (HasCaughtUp /\ ~IsKept(ring, clock)) =>
+    (HasCaughtUp /\ \A b \in Bells : ring[clock][b] \notin Claimed) =>
         \A b \in due[clock] : ring[clock][b] = "waiting"
+
+\* By the true time, and for a week that never changes. Once the clock is right, each bell of the
+\* last 31 days has a row, even when the clock was wrong at the time of the bell.
+NoRealBellLost ==
+    (HasCaughtUp /\ clock = real) =>
+        \A m \in Minute : (Start < m /\ real - Limit < m /\ m <= real) =>
+            \A b \in live[m] : ring[m][b] # "none"
+
+\* The same, for the first 31 days. After a longer gap, a small correction can always bring back a
+\* minute that the last catch-up found too old to record.
+NoRealBellLostEarly == real <= Start + Limit => NoRealBellLost
 
 \* Not promised by the design. A ring that says `rang` made its sound in its true minute or later.
 RangOnItsDay ==
@@ -473,6 +475,15 @@ NeverRingsAfterCorrection ==
         /\ ring[m][b] = "rang" /\ m = clock /\ m = position
         /\ \E later \in reached : later > m /\ due[later] # {}
 
+\* A catch-up from any minute never comes to an unclaimed minute that has a `waiting` ring.
+NeverMeetsWaiting ==
+    \A m \in Minute :
+        (After(clock) < m /\ m <= clock /\ clock # position) =>
+            IsClaimed(ring, m) \/ ~HasWaiting(Withdrawn(clock), m)
+
+\* An action constraint for one config: nobody sets the clock by Limit or less.
+OnlyFarJumps == clockSets' = clockSets \/ clock' < clock - Limit \/ clock + Limit < clock'
+
 (***************************************************************************)
 (* Weeks for the configs.                                                  *)
 (***************************************************************************)
@@ -493,4 +504,8 @@ SomeWeeks == {
 TwoWeeks == {
     Week({<<1, 1>>, <<1, 2>>, <<2, 1>>}),
     Week({<<1, 2>>, <<2, 1>>, <<2, 2>>})}
+
+RenamedWeeks == {
+    Week({<<1, 1>>, <<2, 1>>}),
+    Week({<<1, 2>>, <<2, 1>>})}
 =============================================================================

@@ -17,19 +17,19 @@ The model is written by hand. It does not read the code, so a change to the code
 It does if it changes a row of the coverage table below. That means what a look writes or deletes, which position it goes on from, what one transaction holds, when a ring is claimed, or what `publish` does.
 
 ```sh
-git diff 8c9013f -- apps/desktop/src/bells/ringRecord.ts apps/desktop/src/bells/bellEngine.ts apps/desktop/src/bells/database.ts docs/bell-engine.md
+git diff 0df1f4b -- apps/desktop/src/bells/ringRecord.ts apps/desktop/src/bells/bellEngine.ts apps/desktop/src/bells/database.ts docs/bell-engine.md
 ```
 
-**The model was last confirmed against the code at commit `8c9013f`.** Move this commit forward, here and in the command, only after you have checked that the table and the model describe the code at the new commit.
+**The model was last confirmed against the code at commit `0df1f4b`.** Move this commit forward, here and in the command, only after you have checked that the table and the model describe the code at the new commit.
 
 ## Run it
 
 ```sh
-specs/check.sh            # every config, about two minutes
-specs/check.sh 'hole-*'   # some configs, by name or glob
+specs/check.sh            # every config, about a minute and a half
+specs/check.sh 'break-*'  # some configs, by name or glob
 ```
 
-It needs Java 11 or later. It downloads `tla2tools.jar` 1.7.4 once into `~/.cache/genta-tla/` and checks its SHA-256. TLC gets 1 GB of memory and 2 workers.
+It needs Java 11 or later. It downloads `tla2tools.jar` 1.7.4 once into `~/.cache/genta-tla/` and checks its SHA-256. Two configs run at a time, each with 512 MB of memory and one worker, so TLC finds the same trace every time.
 
 Each `.cfg` says on its `EXPECT:` line whether its run must pass or which rule it must break. The script exits non-zero when a run ends in another way, and prints the trace. A `break-*` config that passes is a failure too, because the check can no longer see that bug.
 
@@ -37,15 +37,17 @@ Read every trace with the pstack `/statechart` skill. It retells the shortest pa
 
 ## What is checked
 
-| Rule                     | It says                                                                                                                                                  |
-| ------------------------ | -------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `NeverTwice`             | Rule 1. No ring makes a second sound.                                                                                                                    |
-| `ClaimedBeforeSound`     | Rule 1. While a sound plays, its claim is on disk.                                                                                                       |
-| `Recorded`               | Rule 2, by the clock that Windows shows. Each bell that was due in the last 31 days has a row.                                                           |
-| `NothingForgotten`       | Rule 2, by the true time. Once the clock is right, each bell that was due while the clock was right has a row, even when the clock was wrong in between. |
-| `NothingInvented`        | The reason for the 31-day rule. After an empty battery, the record names no bell that was not due. Only the `*-battery` configs check it.                |
-| `GetsItsChance`          | A due bell whose minute is on the clock can still ring, unless its minute already rang.                                                                  |
-| `OnlyPublishedBellsRing` | Rule 3. Genta claims only bells that were due under the last published week.                                                                             |
+| Rule                      | It says                                                                                                                                                    |
+| ------------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `NeverTwice`              | Rule 1. No ring makes a second sound.                                                                                                                      |
+| `NeverTwiceUnderANewName` | Rule 1, for a bell that a publish renamed. The minute does not sound under both names.                                                                     |
+| `ClaimedBeforeSound`      | Rule 1. While a sound plays, its claim is on disk.                                                                                                         |
+| `Recorded`                | Rule 2, by the clock that Windows shows. Each bell that was due in the last 31 days has a row.                                                             |
+| `NothingForgotten`        | Rule 2, by the true time. Once the clock is right, each bell that was due while the clock was right has a row, even when the clock was wrong in between.   |
+| `NoRealBellLost`          | Rule 2, by the true time, for a week that does not change. Each bell of the last 31 days has a row, even when the clock was wrong at the time of the bell. |
+| `NothingInvented`         | After an empty battery, the record names no bell that was not due.                                                                                         |
+| `GetsItsChance`           | A due bell whose minute is on the clock can still ring, unless its minute already rang.                                                                    |
+| `OnlyPublishedBellsRing`  | Rule 3. Genta claims only bells that were due under the last published week.                                                                               |
 
 A bell is **due** in a minute when it is in the published week at the moment when the clock reaches that minute. Three cases need care:
 
@@ -57,46 +59,51 @@ The rules look only at moments when Genta has caught up with the clock.
 
 ## The configs
 
-| Configs      | Expect | What they show                                                                               |
-| ------------ | ------ | -------------------------------------------------------------------------------------------- |
-| `built-*`    | pass   | What the engine keeps as it is built.                                                        |
-| `hole-*`     | fails  | Known holes in the engine as built. Each one breaks a rule.                                  |
-| `proposed-*` | pass   | The engine with the three proposed changes. They close every hole.                           |
-| `limit-*`    | fails  | Known limits. `docs/bell-engine.md` accepts the first, and Genta cannot see the second.      |
-| `break-*`    | fails  | Deliberate bugs, at least one for each rule.                                                 |
-| `can-*`      | fails  | Not rules. They prove that the model reaches a minute with two bells, and a corrected clock. |
+| Configs      | Expect | What they show                                                                                                               |
+| ------------ | ------ | ---------------------------------------------------------------------------------------------------------------------------- |
+| `built-*`    | pass   | What the engine keeps.                                                                                                       |
+| `break-*`    | fails  | Deliberate bugs, at least one for each rule. Those that start with "An old hole" bring back a hole that the engine once had. |
+| `hole-*`     | fails  | Open holes in the engine.                                                                                                    |
+| `proposed-*` | pass   | A change that is not built, and that closes `hole-short-correction`.                                                         |
+| `limit-*`    | fails  | Known limits. `docs/bell-engine.md` accepts all of them but `limit-unseen-set-back`, which Genta cannot see.                 |
+| `can-*`      | fails  | Not rules. They prove that the model reaches the cases that matter.                                                          |
 
 The first line of each `.cfg` says what it is about.
 
-The three proposed changes are switches in the model. All three are off in every config except `proposed-*`.
+### The open holes
 
-| Switch                | Change                                                                                                                                                                                                                                                                             | Closes                                                             |
-| --------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | ------------------------------------------------------------------ |
-| `WithdrawNotDelete`   | A clock set back deletes no ring. Every `waiting` ring from the current minute on becomes `withdrawn`, which cannot be claimed and shows as missed. A catch-up turns it back to `waiting` when it reaches the minute, the bell is in the live week, and no ring there was claimed. | `hole-set-back-forgets`, `hole-same-minute`, `hole-old-bell-rings` |
-| `RecordBesideClaimed` | When a catch-up reaches a minute that already rang, it adds the bells of the live week that have no ring there, as `withdrawn`.                                                                                                                                                    | `hole-new-bell-unrecorded`                                         |
-| `GoOnFromEither`      | Every jump of more than 31 days, forwards too, sets the old position aside. A later jump of more than 31 days that lands within 31 days of that position, or passes it, goes on from it. It needs the first switch.                                                                | `hole-year-ahead`, `hole-off-at-return`                            |
+A jump of more than 31 days sets the old position aside. Only another jump of more than 31 days uses it. A shorter correction leaves out the bells between the old position and the corrected clock:
 
-When the engine takes one of these changes, turn its switch on in every `built-*` and `break-*` config. Turn the matching `hole-*` configs into passing ones, or delete them.
+- `hole-short-correction`. The computer is off for two days and starts with a clock that is 30 days ahead of the true time. That is a jump of 32 days, and the correction is one of 30. The missed bells of the days off have no row.
+- `hole-correction-in-steps`. Genta runs all the time. The clock jumps 41 days ahead, and somebody corrects it by 18 days and then by 23.
+
+The proposed change is `ReturnsByShortJump`. A clock that is set back by 31 days or less also goes on from the position that was set aside, when that position is earlier and at most 31 days away. It closes `hole-short-correction`, and the story of `hole-correction-in-steps` above. That config still fails with the change, because its bounds also allow a first step of more than 31 days that lands far from the old position. The change does not help after a gap of more than 31 days either.
+
+When the engine takes the change, make it the only behaviour of `HasReturned`. Turn `hole-short-correction` into a `break-*` config, and `hole-correction-in-steps` into a `limit-*` config.
+
+### Why a catch-up skips a minute that has a waiting ring
+
+`can-meet-waiting-minute` proves that `recordBells` needs its `continue`. After a gap of more than 31 days, a position stays set aside. When the clock is then set back by more than 31 days, the catch-up goes over minutes that are already recorded. Without the `continue`, the new week adds missed bells beside the old ones. No rule above notices that, so do not remove the line because the check still passes.
 
 ## Coverage
 
 One action is one transaction, one statement, or one step of the player.
 
-| Model                                                 | Code                                                                                                                                |
-| ----------------------------------------------------- | ----------------------------------------------------------------------------------------------------------------------------------- |
-| `Look`, `LookAt`                                      | `look` in `bellEngine.ts`: `interruptRinging` when no bell is being rung, then `catchUp`                                            |
-| `CaughtUp`, `CatchUp`                                 | `catchUp` in `ringRecord.ts`, one transaction                                                                                       |
-| `HasReturned`, `Last`, `HasLeft`, `After`, `ReturnTo` | `hasReturned`, `last`, `hasLeft`, `after`, and `returnTo` in `catchUp`                                                              |
-| `RedoUntil`, `RowsLeft`                               | `redoUntil` and the `DELETE` in `catchUp`                                                                                           |
-| `Reach`                                               | `minutesWithRings` and the `INSERT` in `catchUp`                                                                                    |
-| `Publish`                                             | `publish` in `ringRecord.ts`, one transaction                                                                                       |
-| `SaveDraft`                                           | `saveDayPlan` and `saveSchedule` in `schedules.ts`                                                                                  |
-| `Pick`                                                | `startRinging` and the loop of `ringMinute` in `bellEngine.ts`, with the interrupt of the bell before it                            |
-| `Ready`, `LeaveWaiting`                               | `ringBell`: `prepare`, then the second reading of the clock                                                                         |
-| `Claim`                                               | `claim` in `ringRecord.ts`                                                                                                          |
-| `Play`, `PlayEnds`                                    | `play` and `settle` in `ringBell`. A `settle` that fails leaves the row at `ringing`.                                               |
-| `CrashAndRestart`                                     | The process dies. Only the disk is left. `PRAGMA synchronous = FULL` in `database.ts` is why a claim survives.                      |
-| `Tick`, `SetClock`                                    | What `LocalClock.minute` returns. A new time zone is a `SetClock`. A sleep is several `Tick` steps with no other step between them. |
+| Model                                           | Code                                                                                                                                |
+| ----------------------------------------------- | ----------------------------------------------------------------------------------------------------------------------------------- |
+| `Look`, `LookAt`                                | `look` in `bellEngine.ts`: `interruptRinging` when no bell is being rung, then `catchUp`                                            |
+| `CaughtUp`, `CatchUp`                           | `catchUp` in `ringRecord.ts`, one transaction                                                                                       |
+| `JumpedFar`, `HasReturned`, `After`, `ReturnTo` | `jumpedFar`, `hasReturned`, `after`, and `returnTo` in `catchUp`                                                                    |
+| `Withdrawn`                                     | The `UPDATE` to `withdrawn` in `catchUp`                                                                                            |
+| `RecordBells`                                   | `recordBells` in `ringRecord.ts`                                                                                                    |
+| `Publish`                                       | `publish` in `ringRecord.ts`, one transaction                                                                                       |
+| `SaveDraft`                                     | `saveDayPlan` and `saveSchedule` in `schedules.ts`                                                                                  |
+| `Pick`                                          | `startRinging` and the loop of `ringMinute` in `bellEngine.ts`, with the interrupt of the bell before it                            |
+| `Ready`, `LeaveWaiting`                         | `ringBell`: `prepare`, then the second reading of the clock                                                                         |
+| `Claim`                                         | `claim` in `ringRecord.ts`                                                                                                          |
+| `Play`, `PlayEnds`                              | `play` and `settle` in `ringBell`. A `settle` that fails leaves the row at `ringing`.                                               |
+| `CrashAndRestart`                               | The process dies. Only the disk is left. `PRAGMA synchronous = FULL` in `database.ts` is why a claim survives.                      |
+| `Tick`, `SetClock`                              | What `LocalClock.minute` returns. A new time zone is a `SetClock`. A sleep is several `Tick` steps with no other step between them. |
 
 ## Read an unexpected failure
 
@@ -110,21 +117,21 @@ One action is one transaction, one statement, or one step of the player.
 ## Bring a changed engine into the model
 
 1. Change the actions that the coverage table names. Keep one transaction as one action.
-2. If the change removes a safeguard, add a value of `Bug` that removes it in the model, and a `break-*` config that expects the failure.
+2. If the change removes a safeguard, add a value of `Bug` that removes it in the model, and a `break-*` config that expects the failure. Do the same for each hole that you close.
 3. Run every config. Each `break-*` config must still fail with its own rule.
 4. Update the coverage table and the commit above.
 
 ## Bounds
 
-| Configs                             | Minutes              | Bells | Weeks to publish                 | Clock changes | Crashes | Publishes |
-| ----------------------------------- | -------------------- | ----- | -------------------------------- | ------------- | ------- | --------- |
-| `built-publish`                     | 4                    | 2     | 2 chosen weeks                   | 0             | 1       | 2         |
-| `built-clock`                       | 4                    | 2     | 3 chosen weeks                   | 2             | 1       | 0         |
-| `built-clock-true-time`             | 4                    | 1     | every week with one ring at most | 2             | 1       | 0         |
-| `built-rule-1`, `proposed-rules`    | 3                    | 2     | 2 chosen weeks                   | 2             | 1       | 1         |
-| `proposed-true-time`                | 3                    | 1     | every week                       | 2             | 1       | 1         |
-| `built-battery`, `proposed-battery` | 7, with a limit of 2 | 1     | every week with one ring at most | 2             | 0       | 1         |
-| `proposed-long-jumps`               | 6, with a limit of 2 | 1     | every week with one ring at most | 2             | 0       | 0         |
+| Configs                                      | Minutes              | Bells               | Weeks to publish                 | Clock changes | Crashes | Publishes |
+| -------------------------------------------- | -------------------- | ------------------- | -------------------------------- | ------------- | ------- | --------- |
+| `built-publish`                              | 4                    | 2                   | 2 chosen weeks                   | 0             | 1       | 2         |
+| `built-clock`                                | 4                    | 2                   | 3 chosen weeks                   | 2             | 1       | 0         |
+| `built-rules`                                | 3                    | 2                   | 2 chosen weeks                   | 2             | 1       | 1         |
+| `built-renamed-bell`                         | 3                    | 1 bell with 2 names | 2 chosen weeks                   | 2             | 1       | 1         |
+| `built-true-time`                            | 3                    | 1                   | every week                       | 2             | 1       | 1         |
+| `built-battery`                              | 7, with a limit of 2 | 1                   | every week with one ring at most | 2             | 0       | 1         |
+| `built-long-jumps`, `built-long-jumps-awake` | 6, with a limit of 2 | 1                   | every week with one ring at most | 2             | 0       | 0         |
 
 The limit stands for the 31 days of `HISTORY_DAYS`. The other configs have no limit, because it is larger than their number of minutes. The bounds of the `hole-*`, `limit-*`, and `break-*` configs are in the files. They only have to reach one failure.
 
@@ -133,9 +140,10 @@ A bug that needs more minutes, clock changes, crashes, or publishes than these i
 ## Not covered
 
 - Time inside a minute. The two-second wait, the five-second look, and the length of a sound are not modelled, and the model never says that a bell rings soon. A bell may start just after its minute, when the clock moves between the second reading and the sound.
-- Whether every bell of a minute gets its turn, and in which order. The model lets Genta pick any waiting bell. Tests cover both.
-- Which sound plays, the `problem` on a ring, `health`, `coming`, and `day`.
-- A bell that a publish renames or copies. Each bell has a fixed number here. In the code a new week has no link to the old rings, which is why a minute that rang must not ring again.
-- Three far clock changes in a row, such as 2026 to 2009 to 1999 and back. `docs/bell-engine.md` lists what that loses.
+- Whether every bell of a minute gets its turn, and the order that `place` keeps. The model lets Genta pick any waiting bell, so the rules hold for every order. Tests cover both.
+- The first look ever, with no saved position. The model starts just after it.
+- Which sound plays, the `problem` on a ring, `health`, and `day`. So the rules say that a row exists, not that a screen shows it.
+- The match of a ring and a bell by minute, name, and sound. Each bell has a fixed number here, and a renamed bell is another number.
+- Two far clock changes in a row before the clock returns, such as 2026 to 2009 to 1999. The `limit-far-jumps-*` configs show what that costs.
 - Any failed write but the end of a bell. SQLite and the disk are trusted to keep a committed transaction whole.
 - The calendar arithmetic in `localTime.ts`.

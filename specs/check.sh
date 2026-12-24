@@ -34,35 +34,20 @@ if [[ ! -f "$jar" ]]; then
 fi
 verify "$jar"
 
-# TLC writes trace and state files next to the spec, so it runs on a scratch copy.
-work="$(mktemp -d)"
-trap 'rm -rf "$work"' EXIT
-cp "$here"/BellEngine.tla "$work/"
-
-[[ $# -gt 0 ]] || set -- '*'
-names=()
-for pattern in "$@"; do
-  # The pattern is left unquoted so a glob expands.
-  for cfg in "$here"/$pattern.cfg; do
-    if [[ ! -f "$cfg" ]]; then
-      echo "No config matches $pattern" >&2
-      exit 1
-    fi
-    names+=("$(basename "$cfg" .cfg)")
-  done
-done
-
-failures=0
-total_start=$SECONDS
-for name in "${names[@]}"; do
-  cfg="$here/$name.cfg"
+# Runs one config and prints one line, with the trace below it when the run ends in another way.
+run_one() {
+  local name="$1" cfg="$here/$1.cfg" out expect got states start took
+  # TLC writes state files next to the spec, so it runs on a scratch copy. `work` is global, because
+  # the trap reads it after this function has returned.
+  work="$(mktemp -d)"
+  trap 'rm -rf "$work"' EXIT
+  cp "$here/BellEngine.tla" "$work/"
+  out="$work/out"
   expect="$(sed -n 's/^\\\* EXPECT: //p' "$cfg")"
-  out="$work/$name.out"
   start=$SECONDS
-  (cd "$work" && java -Xmx1g -XX:+UseParallelGC -cp "$jar" tlc2.TLC \
-    -workers 2 -metadir "$work/meta-$name" -config "$cfg" BellEngine.tla) > "$out" 2>&1 || true
+  (cd "$work" && java -Xmx512m -XX:+UseSerialGC -cp "$jar" tlc2.TLC \
+    -workers 1 -metadir "$work/states" -config "$cfg" BellEngine.tla) > "$out" 2>&1 || true
   took=$((SECONDS - start))
-  rm -rf "$work/meta-$name"
   states="$(grep -Eo '[0-9]+ distinct states found' "$out" | tail -1 | cut -d' ' -f1 || true)"
 
   if grep -q '^Model checking completed. No error has been found.' "$out"; then
@@ -76,11 +61,35 @@ for name in "${names[@]}"; do
   if [[ -n "$expect" && "$got" == "$expect" ]]; then
     printf 'ok    %-31s %-31s %8s states %3ss\n' "$name" "$got" "${states:-?}" "$took"
   else
-    printf 'FAIL  %-31s expected "%s", got "%s"\n' "$name" "$expect" "$got"
-    tail -150 "$out"
-    failures=$((failures + 1))
+    printf 'FAIL  %-31s expected "%s", got "%s"\n%s\n' "$name" "$expect" "$got" "$(tail -150 "$out")"
+    return 1
   fi
+}
+
+if [[ "${1:-}" == "--one" ]]; then
+  run_one "$2"
+  exit
+fi
+
+# The slowest configs go first, so that the two runs end at about the same time.
+[[ $# -gt 0 ]] || set -- 'built-true-time' 'built-[!t]*' '[!b]*' 'break-*'
+names=()
+for pattern in "$@"; do
+  # The pattern is left unquoted so a glob expands.
+  for cfg in "$here"/$pattern.cfg; do
+    if [[ ! -f "$cfg" ]]; then
+      echo "No config matches $pattern" >&2
+      exit 1
+    fi
+    names+=("$(basename "$cfg" .cfg)")
+  done
 done
 
-echo "$((${#names[@]} - failures))/${#names[@]} as expected in $((SECONDS - total_start))s"
-[[ $failures -eq 0 ]]
+# Two runs at a time, with one worker and 512 MB each. With one worker, TLC finds the same trace
+# every time.
+if printf '%s\n' "${names[@]}" | xargs -n 1 -P 2 "$here/check.sh" --one; then
+  echo "${#names[@]}/${#names[@]} as expected in ${SECONDS}s"
+else
+  echo "Some configs did not end as expected. See the FAIL lines above." >&2
+  exit 1
+fi
