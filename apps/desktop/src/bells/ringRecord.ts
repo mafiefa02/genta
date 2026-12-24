@@ -1,0 +1,294 @@
+import * as Arr from "effect/Array";
+import type * as Cause from "effect/Cause";
+import * as Context from "effect/Context";
+import * as Effect from "effect/Effect";
+import * as Layer from "effect/Layer";
+import * as Order from "effect/Order";
+import * as Schema from "effect/Schema";
+import * as SqlClient from "effect/sql/SqlClient";
+import type { SqlError } from "effect/sql/SqlError";
+import * as SqlSchema from "effect/sql/SqlSchema";
+import * as Struct from "effect/Struct";
+
+import { LocalClock } from "./localClock.ts";
+import {
+  addDays,
+  addMinutes,
+  dateOf,
+  LocalDate,
+  LocalMinute,
+  LocalTime,
+  toMinute,
+  weekdayOf,
+} from "./localTime.ts";
+import { type Bell, type ScheduleId, Week } from "./schedule.ts";
+import { Schedules } from "./schedules.ts";
+import { Sound } from "./soundPlayer.ts";
+
+const HISTORY_DAYS = 31;
+const LAST_TIME = LocalTime.make("23:59");
+
+const Problem = Schema.Literals(["no-speaker", "sound-unplayable", "player-failed"]);
+export type Problem = typeof Problem.Type;
+
+const RingState = Schema.Literals([
+  "waiting",
+  "withdrawn",
+  "ringing",
+  "rang",
+  "interrupted",
+  "failed",
+]);
+type RingState = typeof RingState.Type;
+
+const Ring = Schema.Struct({
+  id: Schema.Int,
+  minute: LocalMinute,
+  name: Schema.NonEmptyString,
+  sound: Sound,
+  state: RingState,
+  problem: Schema.NullOr(Problem),
+});
+export type Ring = typeof Ring.Type;
+
+const WeekJson = Schema.fromJsonString(Week);
+const encodeWeek = Schema.encodeEffect(WeekJson);
+
+const EngineRow = Schema.Struct({
+  live_week: WeekJson,
+  /** The last minute that has been caught up. It is `null` until the first look. */
+  position: Schema.NullOr(LocalMinute),
+  /** The position before the clock jumped by more than `HISTORY_DAYS`. */
+  return_to: Schema.NullOr(LocalMinute),
+});
+
+type ComingBell = Pick<Bell, "name" | "sound"> & { readonly minute: LocalMinute };
+
+type RingStatus = Exclude<RingState, "withdrawn"> | "missed";
+
+const statusOf = ({ state, minute }: Ring, now: LocalMinute): RingStatus =>
+  state === "withdrawn" || (state === "waiting" && minute < now) ? "missed" : state;
+
+export type Day = {
+  readonly rings: ReadonlyArray<Omit<Ring, "state"> & { readonly status: RingStatus }>;
+  /** The bells that are not in the record yet. Only today has any. */
+  readonly coming: ReadonlyArray<ComingBell>;
+};
+
+const earliest = Order.min<LocalMinute>(Order.String);
+const latest = Order.max<LocalMinute>(Order.String);
+
+/** The bells of the week in the minutes after `after`, up to and including `until`. */
+const bellsBetween = (week: Week, after: LocalMinute, until: LocalMinute) => {
+  const found: Array<ComingBell> = [];
+  for (let date = dateOf(after); date <= dateOf(until); date = addDays(date, 1)) {
+    for (const { time, name, sound } of week[weekdayOf(date)]) {
+      const minute = toMinute(date, time);
+      if (after < minute && minute <= until) found.push({ minute, name, sound });
+    }
+  }
+  return Arr.sortWith(found, (bell) => bell.minute, Order.String);
+};
+
+const shiftDays = (minute: LocalMinute, days: number) => addMinutes(minute, days * 24 * 60);
+
+export type RecordError = SqlError | Schema.SchemaError;
+
+/** What rings, what rang, and what was missed. */
+export class RingRecord extends Context.Service<
+  RingRecord,
+  {
+    /** Records every bell that the clock has reached since the last call. */
+    readonly catchUp: Effect.Effect<
+      {
+        readonly minute: LocalMinute;
+        readonly waiting: ReadonlyArray<Ring>;
+        readonly bellNextMinute: boolean;
+      },
+      RecordError
+    >;
+    readonly waiting: (minute: LocalMinute) => Effect.Effect<ReadonlyArray<Ring>, RecordError>;
+    /** Says why a waiting ring has not rung yet. */
+    readonly note: (ring: Ring, problem: Problem) => Effect.Effect<void, SqlError>;
+    /** Succeeds with `true` for one caller only. The sound may start only after that. */
+    readonly claim: (ring: Ring, problem: Problem | null) => Effect.Effect<boolean, SqlError>;
+    readonly settle: (
+      ring: Ring,
+      state: "rang" | "interrupted" | "failed",
+    ) => Effect.Effect<void, SqlError>;
+    /** Closes the rings that a crash or a failed write left as `ringing`. */
+    readonly interruptRinging: Effect.Effect<void, SqlError>;
+    /** Makes the schedule live from the next minute on. */
+    readonly publish: (
+      id: ScheduleId,
+    ) => Effect.Effect<void, RecordError | Cause.NoSuchElementError>;
+    readonly day: (date: LocalDate) => Effect.Effect<Day, RecordError>;
+  }
+>()("genta/bells/RingRecord") {
+  static readonly layer = Layer.effect(
+    RingRecord,
+    Effect.gen(function* () {
+      const sql = yield* SqlClient.SqlClient;
+      const clock = yield* LocalClock;
+      const schedules = yield* Schedules;
+
+      const readEngine = SqlSchema.findOne({
+        Request: Schema.Void,
+        Result: EngineRow,
+        execute: () => sql`SELECT live_week, position, return_to FROM engine`,
+      })().pipe(Effect.catchTags({ NoSuchElementError: Effect.die }));
+
+      const ringsOf = SqlSchema.findAll({
+        Request: LocalDate,
+        Result: Ring,
+        execute: (date) =>
+          sql`SELECT * FROM ring WHERE minute BETWEEN ${`${date} 00:00`} AND ${`${date} 23:59`} ORDER BY minute, place, id`,
+      });
+
+      const waiting = SqlSchema.findAll({
+        Request: LocalMinute,
+        Result: Ring,
+        execute: (minute) =>
+          sql`SELECT * FROM ring WHERE minute = ${minute} AND state = 'waiting' ORDER BY place, id`,
+      });
+
+      const ringsBetween = SqlSchema.findAll({
+        Request: Schema.Struct({ after: LocalMinute, until: LocalMinute }),
+        Result: Ring,
+        execute: ({ after, until }) =>
+          sql`SELECT * FROM ring WHERE minute > ${after} AND minute <= ${until}`,
+      });
+
+      const recordBells = Effect.fnUntraced(function* (
+        bells: ReadonlyArray<ComingBell>,
+        recorded: ReadonlyArray<Ring>,
+      ) {
+        const ringsByMinute = Arr.groupBy(recorded, (ring) => ring.minute);
+        for (const due of Object.values(Arr.groupBy(bells, (bell) => bell.minute))) {
+          const unmatched = [...(ringsByMinute[due[0].minute] ?? [])];
+          const isClaimed = unmatched.some(
+            ({ state }) => state !== "waiting" && state !== "withdrawn",
+          );
+          if (!isClaimed && unmatched.some(({ state }) => state === "waiting")) continue;
+
+          for (const [place, bell] of due.entries()) {
+            const index = unmatched.findIndex(
+              ({ name, sound }) => name === bell.name && sound === bell.sound,
+            );
+            // Two bells of a minute can be equal, so a ring that has its bell leaves the list.
+            const [ring] = index === -1 ? [] : unmatched.splice(index, 1);
+            if (ring === undefined) {
+              // A minute that rang under a wrong date does not ring again, not even with a new bell.
+              const state = isClaimed ? "withdrawn" : "waiting";
+              yield* sql`INSERT INTO ring ${sql.insert({ ...bell, place, state })}`;
+            } else if (!isClaimed) {
+              yield* sql`UPDATE ring SET state = 'waiting', place = ${place} WHERE id = ${ring.id}`;
+            }
+          }
+        }
+      });
+
+      // The clock is read inside the transaction. A reading from before it could be older than the
+      // position that a publish has just saved, and would look like a clock that was set back.
+      const catchUp = Effect.gen(function* () {
+        const now = yield* clock.minute;
+        const { live_week: week, position, return_to: setAside } = yield* readEngine;
+
+        if (now !== position) {
+          const wasSetBack = position !== null && now < position;
+          if (wasSetBack) {
+            yield* sql`UPDATE ring SET state = 'withdrawn' WHERE minute >= ${now} AND state = 'waiting'`;
+          }
+
+          // An empty battery or a wrong year moves the clock this far, and a correction moves it back.
+          const jumpedFar =
+            position !== null &&
+            (now < shiftDays(position, -HISTORY_DAYS) || shiftDays(position, HISTORY_DAYS) < now);
+          const hasReturned =
+            jumpedFar &&
+            setAside !== null &&
+            setAside <= shiftDays(now, HISTORY_DAYS) &&
+            (wasSetBack || position < setAside);
+
+          const last = hasReturned ? setAside : position;
+          const previous = addMinutes(now, -1);
+          const repeatsMinute = last === null || wasSetBack || now < last;
+          const after = latest(
+            repeatsMinute ? earliest(last ?? previous, previous) : last,
+            shiftDays(now, -HISTORY_DAYS),
+          );
+          yield* recordBells(
+            bellsBetween(week, after, now),
+            yield* ringsBetween({ after, until: now }),
+          );
+
+          const returnTo = hasReturned ? null : jumpedFar ? position : setAside;
+          yield* sql`UPDATE engine SET position = ${now}, return_to = ${returnTo}`;
+        }
+
+        return {
+          minute: now,
+          waiting: yield* waiting(now),
+          bellNextMinute: bellsBetween(week, now, addMinutes(now, 1)).length > 0,
+        };
+      }).pipe(sql.withTransaction);
+
+      return RingRecord.of({
+        catchUp,
+        waiting,
+
+        // A problem that is already there is not written again, so a bell that waits a whole minute
+        // for a speaker costs one write and not thirty.
+        note: (ring, problem) =>
+          sql`UPDATE ring SET problem = ${problem} WHERE id = ${ring.id} AND state = 'waiting' AND problem IS NOT ${problem}`,
+
+        claim: (ring, problem) =>
+          Effect.map(
+            sql`UPDATE ring SET state = 'ringing', problem = ${problem} WHERE id = ${ring.id} AND state = 'waiting' RETURNING id`,
+            (claimed) => claimed.length === 1,
+          ),
+
+        settle: (ring, state) =>
+          state === "failed"
+            ? sql`UPDATE ring SET state = 'failed', problem = 'player-failed' WHERE id = ${ring.id} AND state = 'ringing'`
+            : sql`UPDATE ring SET state = ${state} WHERE id = ${ring.id} AND state = 'ringing'`,
+
+        interruptRinging: sql`UPDATE ring SET state = 'interrupted' WHERE state = 'ringing'`,
+
+        publish: Effect.fn("RingRecord.publish")(function* (id) {
+          yield* catchUp;
+          const week = yield* encodeWeek(yield* schedules.week(id));
+          yield* sql`UPDATE engine SET live_week = ${week}`;
+        }, sql.withTransaction),
+
+        day: Effect.fn("RingRecord.day")(function* (date) {
+          const now = yield* clock.minute;
+          const { live_week: week, position } = yield* readEngine;
+          // The loop may be behind the clock. A bell that it could not record yet is still to come,
+          // or no list would show it.
+          const reached = position === null ? now : earliest(position, now);
+          const rings = (yield* ringsOf(date)).filter(
+            ({ state, minute }) => state !== "withdrawn" || minute <= reached,
+          );
+          // A minute that rang under a wrong date does not ring again.
+          const recorded = new Set(Arr.map(rings, ({ minute }) => minute));
+          const yesterdayEnd = toMinute(addDays(date, -1), LAST_TIME);
+          return {
+            rings: Arr.map(rings, (ring) => ({
+              ...Struct.omit(ring, ["state"]),
+              status: statusOf(ring, now),
+            })),
+            coming:
+              date === dateOf(now)
+                ? bellsBetween(
+                    week,
+                    latest(reached, yesterdayEnd),
+                    toMinute(date, LAST_TIME),
+                  ).filter(({ minute }) => !recorded.has(minute))
+                : [],
+          };
+        }, sql.withTransaction),
+      });
+    }),
+  );
+}
