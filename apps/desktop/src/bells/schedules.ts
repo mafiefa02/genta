@@ -4,7 +4,7 @@ import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
 import * as Schema from "effect/Schema";
 import * as SqlClient from "effect/sql/SqlClient";
-import type { SqlError } from "effect/sql/SqlError";
+import type * as SqlError from "effect/sql/SqlError";
 import * as SqlSchema from "effect/sql/SqlSchema";
 
 import { DayPlan, DayPlanId, everyDay, Schedule, ScheduleId, type Week } from "./schedule.ts";
@@ -14,7 +14,7 @@ const DayPlanRow = Schema.Struct({
   bells: Schema.fromJsonString(DayPlan.fields.bells),
 });
 
-type StoreError = SqlError | Schema.SchemaError;
+type StoreError = SqlError.SqlError | Schema.SchemaError;
 
 /** The day plans and schedules that staff edit. Nothing here changes what rings. */
 export class Schedules extends Context.Service<
