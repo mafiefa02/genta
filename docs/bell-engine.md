@@ -53,7 +53,7 @@ The look never waits for the player, so a player that hangs cannot stop the cloc
 
 The catch-up and its position are saved in one transaction. Genta reads the clock inside that transaction. An earlier reading could be older than a position that a publish has just saved, and Genta would take it for a clock that was set back.
 
-A look that fails is logged and shown in `health`. The next look runs as usual. When a claim or the end of a bell cannot be written, the next look reports that failure too, even when another bell has taken over. `health` shows the result of the last look only, so the next look that succeeds sets it back to working, about five seconds later. The log keeps every failure.
+A look that fails is logged and shown in `health`. The next look runs as usual. When a claim or the end of a bell cannot be written, the next look reports that failure too, even when another bell has taken over. `health` shows the result of the last look only, so the next look that succeeds sets it back to working, about five seconds later.
 
 ## When the clock changes
 
