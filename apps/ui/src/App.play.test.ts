@@ -455,6 +455,53 @@ layer(Host, { buildPerTest: true })("App", (it) => {
       }),
     );
 
+    it.effect("asks for the time when Enter leaves it empty, until there is one", () =>
+      Effect.gen(function* () {
+        const play = yield* open(STATES.first());
+        yield* play.click(button("Tambah bel"));
+        const time = field("Jam bel baru");
+        yield* play.expect(time).toHaveAttribute("placeholder", "Jam");
+        yield* play.expect(alert).toBeAbsent();
+        yield* play.press("Enter");
+        yield* play.expect(alert).toHaveText("Isi jam bel ini.");
+        yield* play.expect(time).toBeFocused();
+        yield* play.expect(time).toHaveAttribute("aria-invalid", "true");
+        yield* play.expect(time).toHaveAttribute("aria-describedby", "editor-note");
+        // Neither an empty field nor a mistake yet.
+        yield* play.type(time, "07.");
+        yield* play.expect(alert).toBeAbsent();
+        yield* play.type(time, "07.30");
+        yield* play.press("Enter");
+        yield* play.expect(alert).toBeAbsent();
+        yield* play.expect(field("Nama bel 07.30")).toBeFocused();
+      }),
+    );
+
+    it.effect("asks for the time from the name too", () =>
+      Effect.gen(function* () {
+        const play = yield* open(STATES.first());
+        yield* play.click(button("Tambah bel"));
+        yield* play.focus(field("Nama bel"));
+        yield* play.press("Enter");
+        yield* play.expect(alert).toHaveText("Isi jam bel ini.");
+        yield* play.expect(field("Jam bel baru")).toBeFocused();
+      }),
+    );
+
+    it.effect("does not insist on a second bell that the user leaves untouched", () =>
+      Effect.gen(function* () {
+        const play = yield* open(STATES.first());
+        yield* play.click(button("Tambah bel"));
+        yield* play.fill("Jam bel baru", "7");
+        yield* play.fill("Nama bel 07.00", "Masuk");
+        yield* play.click(button("Tambah bel"));
+        yield* play.press("Enter");
+        yield* play.expect(alert).toHaveText("Isi jam bel ini.");
+        yield* play.blur(field("Jam bel baru"));
+        yield* play.expect(Locator.text("Pilih hari untuk bel ini.")).toExist();
+      }),
+    );
+
     it.effect("keeps the split when something is wrong", () =>
       Effect.gen(function* () {
         const play = yield* open(STATES.firstSpeaker());
