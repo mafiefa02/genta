@@ -45,14 +45,14 @@ const HAPPENED = {
 const statusOf = (
   { status, problem }: BellOfToday,
   isNext: boolean,
-  { muted, speaker, health }: Snapshot,
+  { muted, volume, speaker, health }: Snapshot,
 ): Status => {
   if (status === "rang" && problem !== null) {
     return { ...HAPPENED.rang, words: "Memakai suara bawaan" };
   }
   if (status !== "coming") return HAPPENED[status];
   if (problem !== null) return { tone: "bad", words: "Belum berbunyi" };
-  if (muted) return HAPPENED.muted;
+  if (muted || volume === 0) return HAPPENED.muted;
   // `next` ignores both, and one marked bell would read as if only that one were in danger.
   if (speaker === "absent") return { tone: "bad", words: "Tidak akan berbunyi" };
   if (health._tag === "Failing") return { tone: "bad", words: "Mungkin tidak berbunyi" };

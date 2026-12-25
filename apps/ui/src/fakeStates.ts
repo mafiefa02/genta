@@ -3,6 +3,7 @@ import type { Update } from "@genta/desktop/screen/bridge";
 import type { Snapshot } from "@genta/desktop/screen/contract";
 import * as DateTime from "effect/DateTime";
 
+import { Volume } from "./definition.ts";
 import { makeFakeGenta, NO_BELLS, type Refusal, snapshotOf, WEEK } from "./fakeGenta.ts";
 
 type BellOfToday = Snapshot["today"][number];
@@ -101,6 +102,8 @@ export const STATES = {
     makeFakeGenta(
       shown({ minute: NOON, today: happened({ "12:00": { status: "ringing" } }), sounding: true }),
     ),
+  silentVolume: () => makeFakeGenta(shown({ volume: Volume.make(0) })),
+  firstSilentVolume: () => makeFakeGenta(shown({ live: NO_BELLS, volume: Volume.make(0) })),
   longNames: () => makeFakeGenta(shown({ live: LONG_WEEK })),
   longWord: () => makeFakeGenta(shown({ live: LONG_WEEK, minute: AFTERNOON })),
   longWordFailing: () =>

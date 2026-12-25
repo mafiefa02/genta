@@ -9,6 +9,7 @@ import * as Locator from "effect/ui/testing/Locator";
 import * as TestHost from "effect/ui/testing/TestHost";
 
 import { App } from "./App.ts";
+import { Volume } from "./definition.ts";
 import { makeFakeGenta, NO_BELLS, snapshotOf, WEEK } from "./fakeGenta.ts";
 import { DRAFT, EVENING, happened, STATES } from "./fakeStates.ts";
 import { Genta } from "./genta.ts";
@@ -280,6 +281,45 @@ layer(Host, { buildPerTest: true })("App", (it) => {
         yield* play.expect(row("12.00")).toHaveText(/Senyap$/);
         yield* play.click(button("Batalkan senyap"));
         yield* play.expect(heading).toHaveText("12.00");
+      }),
+    );
+
+    it.effect("says that bells are silent at volume 0, and what brings them back", () =>
+      Effect.gen(function* () {
+        const play = yield* open(STATES.silentVolume());
+        const remedy = Locator.text("Naikkan agar bel berbunyi.");
+        yield* play.expect(heading).toHaveText("Volume 0, bel senyap");
+        yield* play.expect(remedy).toExist();
+        yield* play.expect(row("10.00")).toHaveText(/Lanjut$/);
+        yield* play.expect(row("12.00")).toHaveText(/Senyap$/);
+        yield* play.expect(row("16.30")).toHaveText(/Senyap$/);
+        yield* play.expect(button("Bunyikan bel")).toBeDisabled();
+        yield* play.expect(alert).toBeAbsent();
+        yield* play.click(button("Senyapkan hari ini"));
+        yield* play.expect(heading).toHaveText("Volume 0, bel senyap");
+        yield* play.expect(Locator.text("Hari ini juga disenyapkan.")).toExist();
+        yield* play.click(button("Batalkan senyap"));
+        yield* play.change(slider, "40");
+        yield* play.expect(heading).toHaveText("12.00");
+        yield* play.expect(remedy).toBeAbsent();
+        yield* play.expect(button("Bunyikan bel")).toBeEnabled();
+      }),
+    );
+
+    it.effect("says so on the first run too", () =>
+      Effect.gen(function* () {
+        const play = yield* open(STATES.firstSilentVolume());
+        yield* play.expect(heading).toHaveText("Belum ada bel");
+        yield* play.expect(Locator.text("Naikkan agar bel berbunyi.")).toExist();
+      }),
+    );
+
+    it.effect("can still stop a sound after the volume went to 0", () =>
+      Effect.gen(function* () {
+        const volume = Volume.make(0);
+        const play = yield* open(makeFakeGenta(show({ volume, sounding: true })));
+        yield* play.expect(heading).toHaveText("Bel sedang berbunyi");
+        yield* play.expect(button("Hentikan bel")).toBeEnabled();
       }),
     );
 

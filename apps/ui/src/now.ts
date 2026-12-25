@@ -41,8 +41,10 @@ export const isTroubled = ({ contact, snapshot, failure }: AppModel) =>
   others(snapshot, failure).length > 0;
 
 /** The next bell, when it is one of today and nothing silences it. */
-const nextToday = ({ minute, next, muted }: Snapshot) =>
-  next !== null && !muted && localDateOf(next.minute) === localDateOf(minute) ? next : null;
+const nextToday = ({ minute, next, muted, volume }: Snapshot) =>
+  next !== null && !muted && volume > 0 && localDateOf(next.minute) === localDateOf(minute)
+    ? next
+    : null;
 
 const canStillRing = ({ today }: Snapshot) => today.some(({ status }) => status === "coming");
 
@@ -51,10 +53,17 @@ const canStillRing = ({ today }: Snapshot) => today.some(({ status }) => status 
  * that something silences them.
  */
 const headline = (snapshot: Snapshot) => {
-  const { minute, next, live, muted, today } = snapshot;
+  const { minute, next, live, muted, today, volume } = snapshot;
   if (isEmpty(live)) return { title: "Belum ada bel", detail: null, isOver: true };
   const later = next && dayAndTime(minute, next.minute);
   const isMuted = muted && canStillRing(snapshot);
+  if (volume === 0) {
+    return {
+      title: "Volume 0, bel senyap",
+      detail: isMuted ? "Hari ini juga disenyapkan." : null,
+      isOver: false,
+    };
+  }
   if (isMuted) {
     return {
       title: "Disenyapkan hari ini",
@@ -114,29 +123,45 @@ export const clock = AppDef.fragment((h, minute: Snapshot["minute"]) =>
     .children(h.span(dateOf(minute)), h.span(timeOf(minute))),
 );
 
-export const ringButton = AppDef.fragment((h, { sounding, speaker }: Snapshot) =>
+export const ringButton = AppDef.fragment((h, { sounding, speaker, volume }: Snapshot) =>
   sounding
     ? Button(h, "primary")
         .on("click", AppMessage.ClickedStop())
         .children(Icon(h, "stop"), "Hentikan bel")
     : Button(h)
-        .disabled(speaker === "absent")
+        .disabled(speaker === "absent" || volume === 0)
         .on("click", AppMessage.ClickedRing())
         .children(Icon(h, "bell"), "Bunyikan bel"),
 );
 
 const readVolume = (value: string) => Volume.make(Number(value));
 
-export const volumeSlider = AppDef.fragment((h, volume: Volume) => {
-  return h.label.class("flex h-8 items-center gap-2.5 text-muted-foreground").children(
-    "Volume",
-    h.input
-      .attrs({ type: "range", min: "0", max: "100", "aria-valuetext": `${volume}%` })
-      .class("volume")
-      .style({ "--volume": `${volume}%` })
-      .value(String(volume))
-      .on("input", ({ value }) => AppMessage.MovedVolume({ volume: readVolume(value) }))
-      .on("change", ({ value }) => AppMessage.ReleasedVolume({ volume: readVolume(value) })),
+/** `held` is where the user holds the slider, before Genta has taken it over. */
+export const volumeSlider = AppDef.fragment((h, held: Volume | null, snapshot: Snapshot) => {
+  const volume = held ?? snapshot.volume;
+  const isSilent = snapshot.volume === 0;
+  return h.div.children(
+    isSilent &&
+      h.p
+        .id("volume-note")
+        .class("mt-1 text-sm text-muted-foreground")
+        .children("Naikkan agar bel berbunyi."),
+    h.label.class("flex h-8 items-center gap-2.5 text-muted-foreground").children(
+      "Volume",
+      h.input
+        .attrs({
+          type: "range",
+          min: "0",
+          max: "100",
+          "aria-valuetext": `${volume}%`,
+          "aria-describedby": isSilent ? "volume-note" : undefined,
+        })
+        .class("volume")
+        .style({ "--volume": `${volume}%` })
+        .value(String(volume))
+        .on("input", ({ value }) => AppMessage.MovedVolume({ volume: readVolume(value) }))
+        .on("change", ({ value }) => AppMessage.ReleasedVolume({ volume: readVolume(value) })),
+    ),
   );
 });
 
@@ -301,7 +326,7 @@ export const nowPanel = AppDef.fragment((h, model: AppModel, snapshot: Snapshot)
               Icon(h, snapshot.muted ? "soundOn" : "soundOff"),
               snapshot.muted ? "Batalkan senyap" : "Senyapkan hari ini",
             ),
-        volumeSlider(h, model.volume ?? snapshot.volume),
+        volumeSlider(h, model.volume, snapshot),
       ),
     ),
 );
