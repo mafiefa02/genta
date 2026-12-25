@@ -24,27 +24,6 @@ $null = [Windows.UI.Notifications.ToastNotificationManager, Windows.UI.Notificat
 }`),
   );
 
-/** What a screen reader hears at each part of the taskbar. For a tray icon, it is the tooltip. */
-export const namesInTaskbar = () =>
-  linesOf(
-    powershell(`
-Add-Type -AssemblyName UIAutomationClient, UIAutomationTypes
-$bar = New-Object System.Windows.Automation.PropertyCondition([System.Windows.Automation.AutomationElement]::ClassNameProperty, 'Shell_TrayWnd')
-[System.Windows.Automation.AutomationElement]::RootElement.FindFirst('Children', $bar).FindAll('Descendants', [System.Windows.Automation.Condition]::TrueCondition) |
-  ForEach-Object { $_.Current.Name -replace '\\s+', ' ' } | Where-Object { $_ }`),
-  );
-
-/** The texts of the tooltips that are open now. */
-export const openTooltips = () =>
-  linesOf(
-    powershell(`
-Add-Type -AssemblyName UIAutomationClient, UIAutomationTypes
-[System.Windows.Automation.AutomationElement]::RootElement.FindAll('Children', [System.Windows.Automation.Condition]::TrueCondition) |
-  Where-Object { $_.Current.ClassName -match 'Popup|tooltip' } |
-  ForEach-Object { $_; $_.FindAll('Descendants', [System.Windows.Automation.Condition]::TrueCondition) } |
-  ForEach-Object { $_.Current.Name -replace '\\s+', ' ' } | Where-Object { $_ }`),
-  );
-
 const press = (keys: ReadonlyArray<number>) =>
   powershell(`
 Add-Type -Name Keys -Namespace Genta -MemberDefinition '[DllImport("user32.dll")] public static extern void keybd_event(byte key, byte scan, uint flags, UIntPtr extra);'
