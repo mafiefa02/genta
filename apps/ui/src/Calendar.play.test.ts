@@ -104,10 +104,14 @@ layer(Host, { buildPerTest: true })("Calendar", (it) => {
       Effect.gen(function* () {
         const play = yield* open(STATES.daysOffTogether());
         yield* play.expect(now).toHaveText(/Perawatan mesin, sampai/);
-        yield* play.click(button("Akhiri libur"));
+        yield* play.click(button("Akhiri libur sekarang"));
         yield* play.expect(heading).toHaveText("Hari ini libur");
         yield* play
-          .expect(says("“Perawatan mesin” berakhir. Hari ini masih libur: Rapat tahunan."))
+          .expect(
+            says(
+              "“Perawatan mesin” berakhir, termasuk hari-hari berikutnya. Hari ini masih libur: Rapat tahunan.",
+            ),
+          )
           .toExist();
       }),
     );
@@ -265,7 +269,7 @@ layer(Host, { buildPerTest: true })("Calendar", (it) => {
       Effect.gen(function* () {
         const play = yield* open(STATES.dayOffMuted());
         yield* play.expect(now).toHaveText(/Hari ini juga disenyapkan\./);
-        yield* play.click(button("Akhiri libur"));
+        yield* play.click(button("Akhiri libur sekarang"));
         yield* play.expect(heading).toHaveText("Disenyapkan hari ini");
         yield* play.expect(button("Batalkan senyap")).toExist();
       }),
@@ -296,11 +300,15 @@ layer(Host, { buildPerTest: true })("Calendar", (it) => {
     it.effect("ends a day off at once, says when a bell rings, and has a way back", () =>
       Effect.gen(function* () {
         const play = yield* open(STATES.dayOff());
-        yield* play.click(button("Akhiri libur"));
+        yield* play.click(button("Akhiri libur sekarang"));
         assert.deepStrictEqual(play.sent(), ["EndRow"]);
         yield* play.expect(heading).toHaveText("12.00");
         yield* play
-          .expect(says("“Perawatan mesin” berakhir. Bel berikutnya hari ini, 12.00."))
+          .expect(
+            says(
+              "“Perawatan mesin” berakhir, termasuk hari-hari berikutnya. Bel berikutnya hari ini, 12.00.",
+            ),
+          )
           .toExist();
         yield* play.click(button("Urungkan"));
         yield* play.expect(heading).toHaveText("Hari ini libur");
@@ -308,10 +316,83 @@ layer(Host, { buildPerTest: true })("Calendar", (it) => {
       }),
     );
 
+    it.effect.each([
+      { to: "2027-01-19", scope: undefined, ended: "“Rapat” berakhir. Bel berikutnya" },
+      { to: "2027-01-20", scope: "Termasuk besok.", ended: "“Rapat” berakhir, termasuk hari" },
+      { to: "2027-01-22", scope: "Termasuk besok sampai Jumat.", ended: "berakhir, termasuk hari" },
+      { to: "2027-03-02", scope: "Termasuk besok sampai 2 Maret.", ended: "berakhir, termasuk" },
+    ])(
+      "says before the click how many days it takes, and after it: until $to",
+      ({ to, scope, ended }) =>
+        Effect.gen(function* () {
+          const rows = [dates("2027-01-18", to, "Rapat")];
+          const play = yield* open(makeFakeGenta(show(planned({ rows }))));
+          const end = button("Akhiri libur sekarang");
+
+          if (scope === undefined) yield* play.expect(says(/^Termasuk/)).toBeAbsent();
+          else {
+            yield* play.expect(says(scope)).toExist();
+            yield* play.expect(end).toHaveAttribute("aria-describedby", "end-note");
+          }
+          yield* play.click(end);
+          yield* play.expect(says(new RegExp(ended))).toExist();
+        }),
+    );
+
+    it.effect("offers the way back only on the day of the end, also in a new window", () =>
+      Effect.gen(function* () {
+        const fake = STATES.stretch();
+        const play = yield* open(fake);
+        yield* play.click(button("Akhiri sekarang: Jam Ramadan"));
+        const same = yield* open(fake);
+        yield* same.expect(button("Urungkan")).toExist();
+        const { snapshot } = fake.now();
+        const minute = LocalMinute.make("2027-02-17 07:00");
+        fake.tell({ _tag: "Snapshot", snapshot: { ...snapshot, minute } });
+        yield* same.expect(button("Urungkan")).toBeAbsent();
+        const next = yield* open(fake);
+        yield* next.expect(button("Kalender")).toExist();
+        yield* next.expect(button("Urungkan")).toBeAbsent();
+      }),
+    );
+
+    it.effect("offers it when the page does not know the day, or knows that of another row", () =>
+      Effect.gen(function* () {
+        const { snapshot } = show(planned({}));
+        const { id, name, from, to } = HOURS;
+        const calendar = { ...snapshot.calendar, ended: { id, name, from, to } };
+        const minute = LocalMinute.make("2027-02-20 11:48");
+        const unknown = { _tag: "Snapshot", snapshot: { ...snapshot, minute, calendar } } as const;
+        const play = yield* open(makeFakeGenta(unknown));
+        yield* play.expect(button("Urungkan")).toExist();
+        const other = yield* open(STATES.dayOff());
+        yield* other.click(button("Akhiri libur sekarang"));
+        const again = yield* open(makeFakeGenta(unknown));
+        yield* again.expect(button("Urungkan")).toExist();
+      }),
+    );
+
+    it.effect("still offers it after the user drops what waits", () =>
+      Effect.gen(function* () {
+        const fake = makeFakeGenta(
+          show({
+            draft: DRAFT,
+            ...planned({ rows: [dates("2027-01-18", "2027-01-20", "Rapat")] }),
+          }),
+        );
+        const play = yield* open(fake);
+        yield* play.click(button("Akhiri libur sekarang"));
+        yield* play.click(button("Buang"));
+        yield* play.expect(button("Urungkan")).toExist();
+        const again = yield* open(fake);
+        yield* again.expect(button("Urungkan")).toExist();
+      }),
+    );
+
     it.effect("ends a stretch too", () =>
       Effect.gen(function* () {
         const play = yield* open(STATES.stretch());
-        yield* play.click(button("Akhiri Jam Ramadan"));
+        yield* play.click(button("Akhiri sekarang: Jam Ramadan"));
         yield* play.expect(row("12.00")).toHaveText(/^12.00Makan siang/);
         yield* play.expect(row("10.00")).toHaveCount(1);
         yield* play.expect(button("Urungkan")).toExist();
@@ -324,7 +405,7 @@ layer(Host, { buildPerTest: true })("Calendar", (it) => {
         yield* play.click(button("Tambah tanggal"));
         yield* typeRow(play, "21/1", "Cuti bersama");
         yield* play.blur(field(/^Nama Kam/));
-        yield* play.click(button("Akhiri libur"));
+        yield* play.click(button("Akhiri libur sekarang"));
         yield* play.expect(button("Urungkan")).toExist();
         // The other edit still waits, and has lost nothing.
         yield* play.click(button("Kalender"));
@@ -336,7 +417,7 @@ layer(Host, { buildPerTest: true })("Calendar", (it) => {
     it.effect("says that Genta did not end it", () =>
       Effect.gen(function* () {
         const play = yield* open(STATES.refusingCalendar());
-        yield* play.click(button("Akhiri libur"));
+        yield* play.click(button("Akhiri libur sekarang"));
         yield* play
           .expect(alert)
           .toHaveText("Belum berakhir. Penyimpanan Genta bermasalah. Coba lagi.");
@@ -350,7 +431,7 @@ layer(Host, { buildPerTest: true })("Calendar", (it) => {
         const play = yield* open(fake);
         // Midnight passed in Genta, and the page has not heard of it.
         fake.replaceQuietly(show({}));
-        yield* play.click(button("Akhiri libur"));
+        yield* play.click(button("Akhiri libur sekarang"));
         yield* play
           .expect(HtmlLocator.role("status"))
           .toHaveText("Kalender sudah berubah. Ini keadaan yang terbaru.");
@@ -365,7 +446,7 @@ layer(Host, { buildPerTest: true })("Calendar", (it) => {
       Effect.gen(function* () {
         const fake = STATES.stretch();
         const play = yield* open(fake);
-        yield* play.click(button("Akhiri Jam Ramadan"));
+        yield* play.click(button("Akhiri sekarang: Jam Ramadan"));
         yield* play.click(button("Kalender"));
         yield* play.click(button("Tambah tanggal"));
         yield* typeRow(play, "1/3-5/3", "Jam ujian");

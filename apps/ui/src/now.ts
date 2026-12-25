@@ -232,6 +232,26 @@ export const ringButton = AppDef.fragment((h, { sounding, speaker, volume, sound
           .children(Icon(h, "bell"), "Bunyikan bel"),
 );
 
+/** Ends a day off with all of its days that are left, so it names them before the click. */
+const endButton = AppDef.fragment((h, { minute, calendar: { today: kind } }: Snapshot) => {
+  if (kind._tag !== "DayOff") return null;
+  const { id, to } = kind.row;
+  const [today, tomorrow] = [localDateOf(minute), addDays(localDateOf(minute), 1)];
+  const last = to === tomorrow ? "" : ` sampai ${until(to, today)}`;
+  const hasMore = to > today;
+  return h.div.class("grid").children(
+    Button(h)
+      .attr("aria-describedby", hasMore ? "end-note" : undefined)
+      .on("click", AppMessage.ClickedEnd({ id }))
+      .children(Icon(h, "soundOn"), "Akhiri libur sekarang"),
+    hasMore &&
+      h.p
+        .id("end-note")
+        .class("mt-1 text-center text-sm text-muted-foreground")
+        .children(`Termasuk besok${last}.`),
+  );
+});
+
 /** The sound of every bell that has no other one. A new one waits, so it must not look live. */
 const usualSound = AppDef.fragment((h, snapshot: Snapshot) => {
   const { sounds } = snapshot;
@@ -418,12 +438,12 @@ const dateNotes = AppDef.fragment((h, model: AppModel, snapshot: Snapshot) => {
           ends !== undefined && [
             " ",
             h.button
-              .attrs({ type: "button", "aria-label": `Akhiri ${name}` })
+              .attrs({ type: "button", "aria-label": `Akhiri sekarang: ${name}` })
               .class(
                 "hit cursor-pointer font-medium text-accent-text underline-offset-3 hover:underline",
               )
               .on("click", AppMessage.ClickedEnd({ id: ends }))
-              .children("Akhiri"),
+              .children("Akhiri sekarang"),
           ],
         ),
       ),
@@ -517,10 +537,7 @@ export const nowPanel = AppDef.fragment((h, model: AppModel, snapshot: Snapshot)
         .children(silentBells(h, model, snapshot), middle(h, model, snapshot)),
       h.div.class("grid grid-cols-1 gap-2").children(
         ringButton(h, snapshot),
-        snapshot.calendar.today._tag === "DayOff" &&
-          Button(h)
-            .on("click", AppMessage.ClickedEnd({ id: snapshot.calendar.today.row.id }))
-            .children(Icon(h, "soundOn"), "Akhiri libur"),
+        endButton(h, snapshot),
         canStillRing(snapshot) &&
           Button(h)
             .on("click", AppMessage.ClickedMute({ muted: !snapshot.muted }))

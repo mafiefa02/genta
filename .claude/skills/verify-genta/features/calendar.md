@@ -13,7 +13,7 @@ A person plans dates that do not follow the usual week: days off, dates with bel
 ## How to get to it (user POV)
 
 - **Kalender**, beside **Ubah** above the list of bells, opens the list of dates. Type a date such as `21/1` or `10/3-16/3`, press **Enter**, and type a name. **Tanpa bel** on the row leads to its bells.
-- **Akhiri libur** is on the left side on a day off. **Akhiri** is beside the name of a stretch with other bells, below the clock. **Urungkan** then shows in the bar at the bottom.
+- **Akhiri libur sekarang** is on the left side on a day off, and the line below it names the other days that it takes. **Akhiri sekarang** is beside the name of a stretch with other bells, below the clock. **Urungkan** then shows in the bar at the bottom, until midnight.
 - **mulai** in the editor of the usual bells takes the date of a later start.
 
 ## Driving it with smoke.ts
@@ -22,7 +22,7 @@ Preconditions: an open window, and no live bells. `checkCalendar` in `smokeCalen
 
 - **Overlap.** `SaveCalendar` with two rows with bells for today answers `Overlapping`. The script sends it through `window.genta`, because the screen never sends such rows.
 - **Day off.** Click **Kalender**, type today and tomorrow as one range, **Enter**, and `Perawatan mesin`. The footer counts the bells of today that will not ring. **Berlakukan** makes it live. The heading is **Hari ini libur**, and `next` is after the last date. Fifteen seconds into the minute of the first usual bell, the meter has heard nothing, the record and the snapshot have no bell in that minute, and the page has no alert and no word such as **Terlewat**.
-- **End.** Click **Akhiri libur**. The heading becomes the time of the second bell. It rings: the meter hears it in its minute, and the record says `rang`. The first minute still has no ring.
+- **End.** Click **Akhiri libur sekarang**. The bar says that the days after today ended too. The heading becomes the time of the second bell. It rings: the meter hears it in its minute, and the record says `rang`. The first minute still has no ring.
 - **Undo.** Click **Urungkan**. The heading is **Hari ini libur** again. Today stays a day off for the next check.
 
 `other-bells` has no minute of its own. `typeBellsOfToday` opens **Tanpa bel** on that row, finds the copy of the usual bell, and types the bells of [Ring bells](ring-bells.md) in its place. Every check there demands exactly one ring per minute, and the ring of the first minute has the name of the typed bell.

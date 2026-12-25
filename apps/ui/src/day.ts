@@ -38,9 +38,11 @@ import {
   waitingIn,
 } from "./plan.ts";
 import { isLost } from "./sounds.ts";
-import { DAY, dayAndTime, fullDate, weekday, WEEKDAYS } from "./words.ts";
+import type { Leftovers } from "./undated.ts";
+import { DAY, dayAndTime, fullDate, quoted, weekday, WEEKDAYS } from "./words.ts";
 
 type BellOfToday = Snapshot["today"][number];
+type Ended = NonNullable<Snapshot["calendar"]["ended"]>;
 
 export const DayPanel = Html.ref("DayPanel", "section");
 
@@ -213,10 +215,16 @@ const draftBar = AppDef.fragment((h, waiting: Waiting, model: AppModel, snapshot
   });
 });
 
-/** Says that a row ended early, for as long as Genta can bring it back. */
-const endedBar = AppDef.fragment((h, name: string, { failure }: AppModel, snapshot: Snapshot) => {
+/** Whether to offer the way back: on the day of the end, and when nobody knows the day. */
+const isEndNews = ({ ended }: Leftovers, { calendar, minute }: Snapshot) =>
+  calendar.ended !== null &&
+  (ended === null || ended.id !== calendar.ended.id || ended.on === localDateOf(minute));
+
+/** Says that a row ended early, with all of its days that were left. */
+const endedBar = AppDef.fragment((h, ended: Ended, { failure }: AppModel, snapshot: Snapshot) => {
   const { minute, next, calendar } = snapshot;
   const { today } = calendar;
+  const more = ended.to > localDateOf(minute) ? ", termasuk hari-hari berikutnya" : "";
   const after =
     today._tag === "DayOff"
       ? ` Hari ini masih libur: ${today.row.name}.`
@@ -227,7 +235,7 @@ const endedBar = AppDef.fragment((h, name: string, { failure }: AppModel, snapsh
     note:
       failure?.about === "ending" && failure.request === "UndoEnd"
         ? { kind: "alert", words: aboutFailure(failure) }
-        : { kind: "plain", words: `“${name}” berakhir.${after}`, isNews: true },
+        : { kind: "plain", words: `${quoted(ended.name)} berakhir${more}.${after}`, isNews: true },
     buttons: [Button(h).on("click", AppMessage.ClickedUndoEnd()).children("Urungkan")],
   });
 });
@@ -304,7 +312,9 @@ export const dayPanel = AppDef.fragment((h, model: AppModel, snapshot: Snapshot)
   const canEdit = waiting.days.length === 0 && !isLeft;
   const hasDraft = isWaiting(waiting) || isLeft;
   const bars = [
-    calendar.ended !== null && endedBar(h, calendar.ended.name, model, snapshot),
+    calendar.ended !== null &&
+      isEndNews(model.leftovers, snapshot) &&
+      endedBar(h, calendar.ended, model, snapshot),
     hasDraft && draftBar(h, waiting, model, snapshot),
     !hasDraft && calendar.live.later !== null && laterBar(h, calendar.live.later.from, snapshot),
   ];

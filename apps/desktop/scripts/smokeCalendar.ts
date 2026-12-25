@@ -113,7 +113,9 @@ export const checkCalendar = async (app: App, meter: SpeakerMeter | undefined) =
   );
   await savePictures(app, screen, "calendar-list");
   await screen.click("button", "Tutup");
-  await screen.find("button", "Akhiri libur");
+  await screen.find("button", "Akhiri libur sekarang");
+  // A day off with more days says how much of it the button takes.
+  await says(screen, "Termasuk besok.");
   await savePictures(app, screen, "day-off");
 
   await sleepUntil(start + SEVERAL_LOOKS_MS);
@@ -127,9 +129,12 @@ export const checkCalendar = async (app: App, meter: SpeakerMeter | undefined) =
     "ok: a day off typed into the calendar lets a bell time pass in silence, and nothing calls it missed",
   );
 
-  await screen.click("button", "Akhiri libur");
+  await screen.click("button", "Akhiri libur sekarang");
   await screen.find("heading", shownTime(rung));
-  await says(screen, `“${NAME}” berakhir. Bel berikutnya hari ini, ${shownTime(rung)}.`);
+  await says(
+    screen,
+    `“${NAME}” berakhir, termasuk hari-hari berikutnya. Bel berikutnya hari ini, ${shownTime(rung)}.`,
+  );
   await savePictures(app, screen, "day-off-ended");
   if (Date.now() >= start + MINUTE_MS) throw new Error("The day off ended too late.");
   await sleepUntil(start + MINUTE_MS);
@@ -149,7 +154,7 @@ export const checkCalendar = async (app: App, meter: SpeakerMeter | undefined) =
 
   await screen.click("button", "Urungkan");
   await screen.find("heading", DAY_OFF);
-  await screen.find("button", "Akhiri libur");
+  await screen.find("button", "Akhiri libur sekarang");
   await shows(app, "the day off is back", ({ calendar }) => calendar.today._tag === "DayOff");
   console.log("ok: Urungkan makes today a day off again");
   screen.close();

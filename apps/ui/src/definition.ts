@@ -41,7 +41,8 @@ export const AppMessage = UiSchema.TaggedEnum({
   ClickedApplyDraft: {},
   ClickedDropDraft: {},
   CompletedAsk: { about: About, failure: Schema.NullOr(Failure) },
-  CompletedEnding: { failure: Schema.NullOr(Failure) },
+  /** `ended` is the row that ended, and `null` after the way back. */
+  CompletedEnding: { failure: Schema.NullOr(Failure), ended: Schema.NullOr(CalendarRowId) },
   AppliedEditor: { days: Schema.Array(Weekday) },
   DroppedEditor: {},
   LeftEditor: {},

@@ -405,6 +405,11 @@ export const makeFakeGenta = (
     commands,
     tell,
     repeat: () => tell(current),
+    /** What Genta knows now. */
+    now: () => {
+      if (current?._tag !== "Snapshot") throw new Error("This Genta has no snapshot.");
+      return current;
+    },
     /** Changes what Genta knows, before the page hears of it. */
     replaceQuietly: (update: Update) => {
       current = describe(update);

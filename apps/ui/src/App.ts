@@ -1,3 +1,5 @@
+import { dateOf } from "@genta/desktop/bells/localTime";
+import type { CalendarRowId } from "@genta/desktop/bells/schedule";
 import { Snapshot } from "@genta/desktop/screen/contract";
 import type * as Duration from "effect/Duration";
 import * as Effect from "effect/Effect";
@@ -19,7 +21,7 @@ import { Genta } from "./genta.ts";
 import { blindPanel, clock, isTroubled, nowPanel, ringButton, volumeSlider } from "./now.ts";
 import { EditorStart } from "./placed.ts";
 import { draftOf, liveOf, waitingIn } from "./plan.ts";
-import { NO_LEFTOVERS, Undated } from "./undated.ts";
+import { Leftovers, NO_LEFTOVERS, Undated } from "./undated.ts";
 
 const loseContact = (patience: Duration.Input) =>
   Stream.fromEffect(Effect.as(Effect.sleep(patience), AppMessage.LostContact()));
@@ -50,10 +52,10 @@ const ask = (about: About, ...requests: Requests) =>
     Command.map((failure) => AppMessage.CompletedAsk({ about, failure })),
   );
 
-const askAboutEnding = (request: Requests[number]) =>
+const askAboutEnding = (request: Requests[number], ended: CalendarRowId | null) =>
   // An edit that the click on the button ended has to be saved before the row ends.
   Ask.make({ about: "schedule", requests: [request] }).pipe(
-    Command.map((failure) => AppMessage.CompletedEnding({ failure })),
+    Command.map((failure) => AppMessage.CompletedEnding({ failure, ended })),
   );
 
 class ReadLeftovers extends Command.Service<ReadLeftovers>()("@genta/ui/App/ReadLeftovers", {
@@ -64,6 +66,24 @@ class ReadLeftovers extends Command.Service<ReadLeftovers>()("@genta/ui/App/Read
       const undated = yield* Undated;
       return () =>
         Effect.map(undated.read, (leftovers) => AppMessage.FoundLeftovers({ leftovers }));
+    }),
+  );
+}
+
+/** Keeps the day of an early end, so that the way back does not stay in sight for weeks. */
+class NoteEnd extends Command.Service<NoteEnd>()("@genta/ui/App/NoteEnd", {
+  args: { ended: Leftovers.fields.ended },
+  success: AppMessage,
+}) {
+  static readonly layer = this.toLayer(
+    Effect.gen(function* () {
+      const undated = yield* Undated;
+      return ({ ended }) =>
+        // Without the note, the way back stays for longer, which takes nothing from the user.
+        Effect.ignore(undated.keep({ ended })).pipe(
+          Effect.andThen(undated.read),
+          Effect.map((leftovers) => AppMessage.FoundLeftovers({ leftovers })),
+        );
     }),
   );
 }
@@ -127,8 +147,8 @@ export const App = AppDef.make({
     ClickedCalendar: ($) => $.evolve({ task: Task.Calendar({ startsWithLater: false }) }),
     ClickedLater: ($) => $.evolve({ task: Task.Calendar({ startsWithLater: true }) }),
     ClickedResume: ($) => $.evolve({ task: resume($.model) }),
-    ClickedEnd: ($, { id }) => $.run(askAboutEnding({ _tag: "EndRow", id })),
-    ClickedUndoEnd: ($) => $.run(askAboutEnding({ _tag: "UndoEnd" })),
+    ClickedEnd: ($, { id }) => $.run(askAboutEnding({ _tag: "EndRow", id }, id)),
+    ClickedUndoEnd: ($) => $.run(askAboutEnding({ _tag: "UndoEnd" }, null)),
     ClickedApplyDraft: ($) => $.run(ask("schedule", { _tag: "Publish" })),
     ClickedDropDraft: ($) => $.run(ask("schedule", { _tag: "DiscardDraft" }, FORGET_LEFTOVERS)),
     CompletedAsk: ($, { about, failure }) => {
@@ -138,10 +158,11 @@ export const App = AppDef.make({
       }
       const cleared = $.evolve({ failure: (last) => (last?.about === about ? null : last) });
       return about === "schedule"
-        ? cleared.evolve({ leftovers: NO_LEFTOVERS }).run(focusDay)
+        ? cleared.evolve({ leftovers: ({ ended }) => ({ ...NO_LEFTOVERS, ended }) }).run(focusDay)
         : cleared;
     },
-    CompletedEnding: ($, { failure }) => {
+    CompletedEnding: ($, { failure, ended }) => {
+      const { snapshot } = $.model;
       if (failure !== null && failure.reason !== "outdated") {
         return $.evolve({ failure: { about: "ending", ...failure } });
       }
@@ -149,7 +170,12 @@ export const App = AppDef.make({
       return $.evolve({
         failure: failure && { about: "ending", ...failure },
         task: null,
-      }).run(ReadLeftovers.make(), focusDay);
+      }).run(
+        failure === null && ended !== null && snapshot !== null
+          ? NoteEnd.make({ ended: { id: ended, on: dateOf(snapshot.minute) } })
+          : ReadLeftovers.make(),
+        focusDay,
+      );
     },
     AppliedEditor: ($, { days }) => {
       const { snapshot, picked, leftovers } = $.model;
@@ -236,4 +262,4 @@ export const App = AppDef.make({
           ),
       );
   },
-}).pipe(Component.provide(Layer.merge(Ask.layer, ReadLeftovers.layer)));
+}).pipe(Component.provide(Layer.mergeAll(Ask.layer, ReadLeftovers.layer, NoteEnd.layer)));

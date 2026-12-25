@@ -13,7 +13,12 @@ const KeepLeftovers = Schema.TaggedStruct("KeepLeftovers", {
   dates: Schema.optionalKey(Leftovers.fields.dates),
 });
 
-export const FORGET_LEFTOVERS = { _tag: "KeepLeftovers", ...NO_LEFTOVERS } as const;
+/** Forgets what waits. The day of an early end is no such thing. */
+export const FORGET_LEFTOVERS = {
+  _tag: "KeepLeftovers",
+  bells: NO_LEFTOVERS.bells,
+  dates: NO_LEFTOVERS.dates,
+} as const;
 
 const NoContact = Schema.TaggedStruct("Failed", { reason: Schema.Literal("no-contact") });
 

@@ -19,15 +19,23 @@ export const UndatedBells = Schema.Struct({
 });
 export type UndatedBells = typeof UndatedBells.Type;
 
+/** A row that the user ended early, and the day of it. */
+const Ended = Schema.Struct({ id: CalendarRowId, on: LocalDate });
+
 /** What the user left behind and the draft of Genta has no place for. */
 export const Leftovers = Schema.Struct({
   bells: Schema.NullOr(UndatedBells),
   /** Rows of the calendar that Genta does not take yet. */
   dates: Schema.Array(DateRow),
+  /**
+   * Genta can undo the end of a row for weeks, and does not say when it was. It is missing in what
+   * an older page kept.
+   */
+  ended: Schema.NullOr(Ended).pipe(Schema.withDecodingDefaultKey(Effect.succeed(null))),
 });
 export type Leftovers = typeof Leftovers.Type;
 
-export const NO_LEFTOVERS: Leftovers = { bells: null, dates: [] };
+export const NO_LEFTOVERS: Leftovers = { bells: null, dates: [], ended: null };
 
 const KEY = "leftovers";
 
@@ -62,7 +70,7 @@ export class Undated extends Context.Service<
         keep: Effect.fnUntraced(
           function* (parts) {
             const next = { ...(yield* read), ...parts };
-            const isEmpty = next.bells === null && next.dates.length === 0;
+            const isEmpty = next.bells === null && next.dates.length === 0 && next.ended === null;
             yield* isEmpty ? store.remove(KEY) : store.set(KEY, next);
           },
           Effect.mapError((cause) => new NotKept({ cause })),
