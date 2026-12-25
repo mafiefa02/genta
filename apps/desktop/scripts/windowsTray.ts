@@ -79,5 +79,5 @@ export const rightClickTray = (pid: number) =>
 
 export const leaveTray = () => powershell(`${TRAY}[Tray]::Leave()`);
 
-/** Holds the mouse over the tray icon until Windows shows its tooltip. */
+/** Holds the mouse over the tray icon. No tooltip opened from it on the computers of GitHub. */
 export const hoverTray = (pid: number) => powershell(`${TRAY}[Tray]::Hover(${pid})`);

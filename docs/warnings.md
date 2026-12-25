@@ -50,3 +50,4 @@ It does not call `Screen.snapshot`, because that opens hidden windows. So with t
 - When Genta quits between the end of a bell's minute and the next look, at most five seconds later, no notification comes. The tray still says it after the start.
 - After a restart in the minute before a bell without a speaker, Genta warns about that bell a second time.
 - A bell of 23:59 is announced only by a Genta that runs at 00:00. The tray and the screen show only today.
+- On the Windows of GitHub, the taskbar gave a script the old tooltip after Genta had changed it. It is not known whether a person sees the old one too. The menu of the tray does not have this problem, because Windows reads it at every opening.

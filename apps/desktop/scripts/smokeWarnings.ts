@@ -78,8 +78,8 @@ const ofGenta = (names: ReadonlyArray<string>) =>
   names.filter((name) => name.startsWith("Genta")).join(" / ");
 
 /**
- * Holds the mouse over the icon, as a person does, because the taskbar can keep the old text until
- * then. Needs an icon that is not behind the arrow of the taskbar.
+ * Reads what the taskbar says about the icon while the mouse is on it. Needs an icon that is not
+ * behind the arrow of the taskbar. The feature file `warnings.md` has an open problem with it.
  */
 const expectOnHover = async (app: App, tooltip: string, picture: string) => {
   const wanted = tooltip.replace("\n", " ");
