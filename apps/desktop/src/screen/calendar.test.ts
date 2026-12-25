@@ -308,6 +308,26 @@ layer(NodeServices.layer)("the calendar of the screen", (it) => {
     }),
   );
 
+  it.effect("keeps today muted when its day off ends", () =>
+    Effect.gen(function* () {
+      const { computer, runGenta } = yield* makeComputer(JAKARTA, `${MONDAY} 06:44`);
+      yield* Effect.gen(function* () {
+        yield* goLive(calendarOf([dayOff(MONDAY, "Cuti")]));
+        yield* run({ _tag: "SetMuted", muted: true });
+        yield* TestClock.adjust("2 minutes");
+        yield* endRow("Cuti");
+        yield* TestClock.adjust("6 minutes");
+        const shown = yield* snapshot;
+        assert.isTrue(shown.muted);
+        assert.deepStrictEqual(
+          shown.today.map(({ time, status }) => `${time} ${status}`),
+          ["06:50 muted"],
+        );
+        assert.deepStrictEqual(computer.heard, []);
+      }).pipe(runGenta);
+    }),
+  );
+
   it.effect("ends only a row that covers today", () =>
     Effect.gen(function* () {
       const { runGenta, setWallClock } = yield* makeComputer(JAKARTA, `${MONDAY} 06:40`);
