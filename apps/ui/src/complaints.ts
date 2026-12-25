@@ -11,6 +11,7 @@ import type { SoundCommand } from "@genta/desktop/screen/contract";
 import type { Answer, Failure } from "./ask.ts";
 import type { NoDates } from "./dates.ts";
 import { nameOf, quote, type Sound } from "./sounds.ts";
+import { quoted } from "./words.ts";
 
 const NOT_DONE = {
   SaveDraft: "Perubahan belum tersimpan.",
@@ -42,8 +43,10 @@ const BECAUSE = {
 } as const satisfies Record<Extract<Failure["reason"], string>, string>;
 
 /** Two rows of the calendar with bells of their own share a date. */
-export const aboutClash = ([one, other]: readonly [string, string]) =>
-  `“${one}” dan “${other}” jatuh pada tanggal yang sama. Ubah salah satunya.`;
+export const aboutClash = (
+  [one, other]: readonly [string, string],
+  whatToDo = "Ubah salah satunya.",
+) => `${quoted(one)} dan ${quoted(other)} jatuh pada tanggal yang sama. ${whatToDo}`;
 
 export const aboutFailure = ({ request, reason }: Failure) => {
   if (reason === "outdated") return BECAUSE.outdated;

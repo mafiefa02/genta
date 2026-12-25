@@ -162,6 +162,7 @@ export const App = AppDef.make({
       }).run(focusDay);
     },
     DroppedEditor: ($) => $.evolve({ task: null, leftovers: NO_LEFTOVERS }).run(focusDay),
+    LeftEditor: ($) => $.evolve({ task: null }).run(ReadLeftovers.make(), focusDay),
     ClosedCalendar: ($) => $.evolve({ task: null }).run(ReadLeftovers.make(), focusDay),
   },
   subscriptions: () => [Subscription.make("updates", updates)],
@@ -187,6 +188,7 @@ export const App = AppDef.make({
             onEmit: {
               Applied: ({ days }) => AppMessage.AppliedEditor({ days }),
               Dropped: () => AppMessage.DroppedEditor(),
+              Left: () => AppMessage.LeftEditor(),
             },
           }),
         Calendar: ({ startsWithLater }) =>

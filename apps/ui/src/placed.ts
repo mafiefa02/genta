@@ -51,6 +51,8 @@ export const Placed = Schema.Struct({
   before: Schema.Struct({ week: Week, startsOn: Schema.NullOr(LocalDate) }),
   /** The dates have no bells of their own yet, and the list is a copy of the usual ones. */
   isCopy: Schema.Boolean,
+  /** The user took that copy as it is. Until then, or until a change of it, the dates have no bells. */
+  isTaken: Schema.Boolean,
   /** The usual week and the calendar around the list. */
   week: Week,
   listing: Dates.Listing,
@@ -94,7 +96,12 @@ const resumeLater = (live: WeekPlan, { from, week }: NonNullable<Dates.Listing["
 
 export const begin = ({ initial, snapshot, listing, undated }: Beginning): Placed => {
   const { live, draft, calendar } = snapshot;
-  const shared = { isCopy: false, listing, saved: { week: draft, listing, undated } };
+  const shared = {
+    isCopy: false,
+    isTaken: false,
+    listing,
+    saved: { week: draft, listing, undated },
+  };
   const usual = (day: Weekday): Placed => ({
     ...shared,
     editing: Editing.start(draft, day),
@@ -175,15 +182,20 @@ export const begin = ({ initial, snapshot, listing, undated }: Beginning): Place
   });
 };
 
+/** Whether the bells are still only an offer, so that a look at a day off never makes it ring. */
+export const isOffer = ({ editing, before, isCopy, isTaken }: Placed) =>
+  isCopy && !isTaken && !Editing.isChanged(editing, before.week);
+
 /** The week, the calendar, and the bells without a day, with the list in its place. */
-export const workOf = ({ editing, place, isCopy, week, listing }: Placed) => {
+export const workOf = (placed: Placed) => {
+  const { editing, place, isCopy, week, listing } = placed;
   const edited = Editing.weekOf(editing);
   const rows = Editing.undatedRows(editing);
   const undated = (rowId: CalendarRowId | null, startsOn: LocalDate | null) =>
     rows.length === 0 ? null : { rows, rowId, startsOn };
   if (place._tag === "Row") {
     const { id } = place;
-    const isUnused = isCopy && editing.days.length === 0;
+    const isUnused = isOffer(placed) || (isCopy && editing.days.length === 0);
     return {
       week,
       listing: isUnused ? listing : Dates.setBells(listing, id, edited),
@@ -233,10 +245,11 @@ export const daysIn = ({ place, listing }: Placed) => {
 };
 
 /** Whether the user changed the list, or when it begins. */
-export const isListChanged = ({ editing, place, before, isCopy }: Placed) => {
+export const isListChanged = (placed: Placed) => {
+  const { editing, place, before, isCopy } = placed;
+  if (isCopy) return Editing.hasBells(editing) && !isOffer(placed);
   if (Editing.isChanged(editing, before.week)) return true;
-  if (place._tag === "Row") return isCopy && Editing.hasBells(editing);
-  return place.isLater && place.startsOn !== before.startsOn;
+  return place._tag === "Week" && place.isLater && place.startsOn !== before.startsOn;
 };
 
 /** The days whose old bells the list replaces or removes, and the words for it. */

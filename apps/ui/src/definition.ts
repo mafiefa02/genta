@@ -44,6 +44,7 @@ export const AppMessage = UiSchema.TaggedEnum({
   CompletedEnding: { failure: Schema.NullOr(Failure) },
   AppliedEditor: { days: Schema.Array(Weekday) },
   DroppedEditor: {},
+  LeftEditor: {},
   ClosedCalendar: {},
 });
 

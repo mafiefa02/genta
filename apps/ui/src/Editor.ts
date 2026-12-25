@@ -29,6 +29,7 @@ import {
   daysIn,
   EditorStart,
   isListChanged,
+  isOffer,
   Placed,
   save,
   waitingBeside,
@@ -48,7 +49,7 @@ import {
 } from "./plan.ts";
 import { SoundMenu } from "./SoundMenu.ts";
 import { UndatedBells } from "./undated.ts";
-import { DAY, shortDates } from "./words.ts";
+import { DAY, quoted, shortDates } from "./words.ts";
 
 const Field = Schema.Struct({ id: Schema.Int, field: Schema.Literals(["time", "name"]) });
 type Field = typeof Field.Type;
@@ -57,6 +58,7 @@ const Ending = UiSchema.TaggedEnum({
   /** `before` is what was live, and `wasWaiting` whether Genta already had something to apply. */
   Applied: { days: Schema.Array(Weekday), before: Plan, wasWaiting: Schema.Boolean },
   Dropped: {},
+  Left: {},
 });
 
 const EditorMessage = UiSchema.TaggedEnum({
@@ -78,6 +80,8 @@ const EditorMessage = UiSchema.TaggedEnum({
   ClickedRemove: { id: Schema.Int },
   ClickedClear: {},
   ClickedRestore: {},
+  ClickedTake: {},
+  ClickedBack: {},
   ClickedCancel: {},
   ClickedApply: {},
   CompletedAsk: { failure: Schema.NullOr(Failure), ending: Schema.NullOr(Ending) },
@@ -85,7 +89,12 @@ const EditorMessage = UiSchema.TaggedEnum({
 });
 type EditorMessage = typeof EditorMessage.Type;
 
-const EditorEvents = UiSchema.TaggedEnum({ Applied: { days: Schema.Array(Weekday) }, Dropped: {} });
+const EditorEvents = UiSchema.TaggedEnum({
+  Applied: { days: Schema.Array(Weekday) },
+  Dropped: {},
+  /** The user went back, and the change waits in the draft. */
+  Left: { listing: Dates.Listing },
+});
 
 const EditorModel = Schema.Struct({
   ...Placed.fields,
@@ -97,6 +106,8 @@ const EditorModel = Schema.Struct({
   typing: Schema.NullOr(Schema.Struct({ ...Field.fields, text: Schema.String })),
   /** The bell that kept the list from going live, because it has no time. */
   needsTime: Schema.NullOr(Schema.Int),
+  /** The user wanted to go back while the list had no weekday. */
+  needsDay: Schema.Boolean,
   /** What Genta has done with the list. */
   ending: Schema.NullOr(Ending),
   failure: Schema.NullOr(Failure),
@@ -202,6 +213,7 @@ const closeOnceShown = EditorDef.update(($) => {
   const { snapshot, isInCalendar } = $.props;
   const { ending } = $.model;
   if (ending === null) return $.model;
+  if (ending._tag === "Left") return $.emit(EditorEvents.Left(workOf($.model)));
   // The calendar has its own list, so it does not wait for the news.
   if (ending._tag === "Dropped" && isInCalendar) return $.emit(EditorEvents.Dropped());
   const live = liveOf(snapshot);
@@ -274,7 +286,9 @@ const update = EditorDef.update({
   ClickedAnywhere: ($) => $.evolve({ editing: Editing.sortRows }),
   ToggledDay: ($, { day }) => {
     const editing = Editing.toggleDay($.model.editing, day);
-    return $.evolve({ editing }).run(...saveChange($.model, { ...$.model, editing }));
+    return $.evolve({ editing, needsDay: false }).run(
+      ...saveChange($.model, { ...$.model, editing }),
+    );
   },
   TookSound: ($, { id, sound }) => {
     const editing = Editing.setSound($.model.editing, id, sound);
@@ -300,6 +314,31 @@ const update = EditorDef.update({
   ClickedRestore: ($) => {
     const editing = Editing.restore($.model.editing);
     return $.evolve({ editing }).run(...saveChange($.model, { ...$.model, editing }));
+  },
+  ClickedTake: ($) => {
+    const next = { ...$.model, isTaken: true };
+    return $.set(next).run(...saveChange($.model, next), focus(Panel));
+  },
+  ClickedBack: ($) => {
+    const { snapshot } = $.props;
+    const next = commitStart(commit($.model), dateOf(snapshot.minute));
+    const { editing, mistypedStart } = next;
+    // Nothing but this view shows what is not finished, so it would be lost without a word.
+    if (mistypedStart !== null) return $.set(next).run(...enterStart);
+    const row = Editing.withoutTime(editing);
+    if (row !== undefined) {
+      return $.set({ ...next, needsTime: row.id }).run(
+        ...enterField({ id: row.id, field: "time" }),
+      );
+    }
+    if (Editing.undatedRows(editing).length > 0) return $.set({ ...next, needsDay: true });
+    // An earlier save can have failed, so this compares with what Genta has.
+    const held = {
+      week: snapshot.draft,
+      listing: Dates.listingOf(snapshot.calendar.draft, []),
+      undated: null,
+    };
+    return $.set({ ...next, failure: null }).run(ask(save(held, workOf(next)), Ending.Left()));
   },
   ClickedCancel: ($) => {
     const { isInCalendar } = $.props;
@@ -430,12 +469,16 @@ const startField = EditorDef.fragment((h, model: EditorModel) => {
   );
 });
 
-/** Names the dates that the bells belong to. The usual week needs no name. */
+/** Names the dates that the bells belong to. The usual week needs no name on the day view. */
 const heading = EditorDef.fragment((h, { place, listing }: EditorModel) => {
+  const back = EditorMessage.ClickedBack();
   const row = place._tag === "Row" && listing.rows.find(({ id }) => id === place.id);
-  if (!row) return null;
+  if (!row) {
+    const name = place._tag === "Week" && place.isLater ? "Jadwal baru" : "Jadwal biasa";
+    return h.props.isInCalendar ? Title(h, { name, detail: "", back }) : null;
+  }
   const detail = row.dates === null ? "" : shortDates(row.dates, todayIn(h.props));
-  const title = Title(h, { name: Dates.nameOf(row), detail, back: null });
+  const title = Title(h, { name: Dates.nameOf(row), detail, back });
   // With one date there is no line of weekdays below, and the title takes its place.
   return row.dates !== null && Dates.weekdaysIn(row.dates).length === 1
     ? h.div.class("mt-1.5 mb-3.5").children(title)
@@ -509,7 +552,7 @@ const aboutMistyped = (row: Editing.Row) => {
 const footer = EditorDef.fragment((h, model: EditorModel, settling: Settled) => {
   const { snapshot, isInCalendar } = h.props;
   const { settled, mistypedStart } = settling;
-  const { editing, needsTime, place, isCopy, before } = settled;
+  const { editing, needsTime, place, isCopy } = settled;
   const [mistyped] = settling.mistyped;
   const late = editing.rows.find((row) => row.id === needsTime);
   const isFirst =
@@ -517,6 +560,10 @@ const footer = EditorDef.fragment((h, model: EditorModel, settling: Settled) => 
   const hasChanged = isListChanged(settled);
   const clash = Dates.clashOf(workOf(settled).listing.rows);
   const beside = waitingBeside(settled, snapshot);
+  const offered =
+    isOffer(settled) && Editing.hasBells(editing) && place._tag === "Row"
+      ? settled.listing.rows.find(({ id }) => id === place.id)
+      : undefined;
   // In the calendar, the list of dates has a button for what else waits.
   // The field shows "sekarang", and nothing about it says that it takes a date.
   const isAskingStart =
@@ -533,19 +580,23 @@ const footer = EditorDef.fragment((h, model: EditorModel, settling: Settled) => 
     if (late !== undefined) return { kind: "alert", words: askForTime(late) };
     if (model.failure !== null) return { kind: "alert", words: aboutFailure(model.failure) };
     if (clash !== null) {
-      return { kind: "alert", words: aboutClash([clash[0].name, clash[1].name]) };
+      const names = [clash[0].name, clash[1].name] as const;
+      return { kind: "alert", words: aboutClash(names, "Kembali, lalu ubah tanggalnya.") };
     }
     if (isAskingStart) return { kind: "quiet", words: "Tulis tanggal mulai, misalnya 1/2." };
     if (isFirst) return null;
-    if (editing.days.length === 0) return { kind: "plain", words: "Pilih hari untuk bel ini." };
+    if (editing.days.length === 0) {
+      return { kind: settled.needsDay ? "alert" : "plain", words: "Pilih hari untuk bel ini." };
+    }
     if (isWaitingAlone) {
       return { kind: "plain", words: notYet(partsOf(beside, snapshot), aboutDraft(snapshot)) };
     }
     if (isCopy && !Editing.hasBells(editing)) {
       return { kind: "plain", words: "Tanpa bel, tanggal ini tetap libur." };
     }
-    if (isCopy && !Editing.isChanged(editing, before.week)) {
-      return { kind: "plain", words: "Bel ini disalin dari jadwal biasa." };
+    if (offered !== undefined) {
+      const name = quoted(Dates.nameOf(offered));
+      return { kind: "plain", words: `${name} masih libur. Bel ini salinan jadwal biasa.` };
     }
     if (!hasChanged) return { kind: "quiet", words: "Belum ada perubahan." };
     return { kind: "plain", words: aboutList(settled, snapshot) };
@@ -554,8 +605,13 @@ const footer = EditorDef.fragment((h, model: EditorModel, settling: Settled) => 
     id: "editor-note",
     note: note(),
     buttons: [
-      Button(h, "quiet").on("click", EditorMessage.ClickedCancel()).children("Batal"),
+      // It stands first, so nothing takes its place under a second click.
+      offered !== undefined &&
+        editing.days.length > 0 &&
+        Button(h).key("take").on("click", EditorMessage.ClickedTake()).children("Pakai bel ini"),
+      Button(h, "quiet").key("cancel").on("click", EditorMessage.ClickedCancel()).children("Batal"),
       Button(h, "primary")
+        .key("apply")
         .disabled(
           isFirst || clash !== null || editing.days.length === 0 || !(hasChanged || isWaitingAlone),
         )
@@ -575,6 +631,7 @@ export const Editor = EditorDef.make({
       mistypedStart: null,
       typing: null,
       needsTime: null,
+      needsDay: false,
       ending: null,
       failure: null,
     };

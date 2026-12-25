@@ -24,7 +24,16 @@ import {
   Title,
 } from "./parts.ts";
 import { EditorStart, save } from "./placed.ts";
-import { aboutToday, draftOf, isWaiting, liveOf, notYet, partsOf, waitingIn } from "./plan.ts";
+import {
+  aboutDraft,
+  aboutToday,
+  draftOf,
+  isWaiting,
+  liveOf,
+  notYet,
+  partsOf,
+  waitingIn,
+} from "./plan.ts";
 import { DAY, fullDate, listOf, quoted, shortDates, WEEKDAYS } from "./words.ts";
 
 const Field = Schema.Struct({ id: CalendarRowId, field: Schema.Literals(["dates", "name"]) });
@@ -62,6 +71,7 @@ const CalendarMessage = UiSchema.TaggedEnum({
   ClickedBack: {},
   AppliedEditor: {},
   DroppedEditor: {},
+  LeftEditor: { listing: Dates.Listing },
   ClickedClose: {},
   ClickedCancel: {},
   ClickedApply: {},
@@ -371,6 +381,17 @@ const update = CalendarDef.update({
       failure: null,
     }).run(focus(Panel));
   },
+  LeftEditor: ($, { listing }) => {
+    const { open, isApplied, listing: before } = $.model;
+    const isSame = saveListing(before, listing, $.props.snapshot).length === 0;
+    const row = open?._tag === "Bells" && open.initial._tag === "Row" ? open.initial.id : null;
+    return $.evolve({
+      open: null,
+      listing,
+      isApplied: isApplied && isSame,
+      failure: null,
+    }).run(focus(row === null ? Panel : BellsButton.at(row)));
+  },
   DroppedEditor: ($) => $.evolve({ open: null, failure: null }).run(focus(Panel)),
   ClickedClose: ($) => $.emit(CalendarEvents.Closed()),
   ClickedCancel: ($) =>
@@ -518,6 +539,10 @@ const footer = CalendarDef.fragment((h, model: CalendarModel, settled: CalendarM
     }
     if (isApplied) return { kind: "quiet", words: "Sudah berlaku.", isNews: true };
     if (isChanged) return { kind: "plain", words: aboutListing(listing, snapshot) };
+    const beside = waitingIn(liveOf(snapshot), draftOf(snapshot));
+    if (isWaiting(beside)) {
+      return { kind: "plain", words: notYet(partsOf(beside, snapshot), aboutDraft(snapshot)) };
+    }
     return {
       kind: "quiet",
       words: listing.rows.some(Dates.isBlank) ? HOW : "Belum ada perubahan.",
@@ -682,6 +707,7 @@ export const CalendarPanel = CalendarDef.make({
         onEmit: {
           Applied: () => CalendarMessage.AppliedEditor(),
           Dropped: () => CalendarMessage.DroppedEditor(),
+          Left: ({ listing: next }) => CalendarMessage.LeftEditor({ listing: next }),
         },
       });
     }
