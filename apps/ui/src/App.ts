@@ -13,6 +13,6 @@ export const App = Html.component({
       .class("p-6")
       .children(
         h.h1.class("text-xl font-semibold").children("Genta"),
-        h.p.children("Jadwal bel sekolah akan ditampilkan di sini."),
+        h.p.children("Jadwal bel akan ditampilkan di sini."),
       ),
 });

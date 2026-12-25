@@ -2,7 +2,7 @@
   "name": "@genta/desktop",
   "version": "2.0.0-alpha.0",
   "private": true,
-  "description": "Aplikasi bel sekolah",
+  "description": "Aplikasi bel terjadwal",
   "author": "Afief Abdurrahman",
   "type": "module",
   "main": "dist-electron/main.cjs",

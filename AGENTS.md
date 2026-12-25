@@ -1,6 +1,6 @@
 # Genta
 
-Genta is a school bell app for Windows. Read [docs/plan.md](docs/plan.md) for the decisions, the phases, and the rules that must never break.
+Genta is an app for Windows that rings bells on a schedule. Read [docs/plan.md](docs/plan.md) for the decisions, the phases, and the rules that must never break.
 
 ## Layout
 

@@ -1,6 +1,6 @@
 # Genta plan
 
-Genta rings a school's bells from an ordinary Windows computer. Staff set it up once, and it rings all day from the system tray, with no internet.
+Genta rings scheduled bells from an ordinary Windows computer, for any place that runs on a timetable. The user sets it up once, and it rings all day from the system tray, with no internet.
 
 ## Rules that must never break
 
@@ -18,13 +18,13 @@ Genta rings a school's bells from an ordinary Windows computer. Staff set it up 
 | Time      | A bell is a local wall-clock time, such as `06:45`, and a day is a local date   | Version 1 stored UTC times with local weekdays, so bells before 07:00 WIB rang a day late.                                    |
 | Memory    | Closing the window destroys it. CI reports memory on Windows and sets no limit. | Genta runs beside other programs on old computers, so growth should be seen. A limit would reward workarounds over good code. |
 | Graphics  | Hardware acceleration is on, and the tray menu can turn it off                  | A broken driver on an old computer can leave the window blank, and the tray still works then.                                 |
-| Language  | The app is in Indonesian                                                        | Its users are Indonesian school staff.                                                                                        |
+| Language  | The app is in Indonesian                                                        | Genta is made for use in Indonesia.                                                                                           |
 
 ## Model
 
 - A **day plan** is a list of bells: a time, a name, and a sound.
 - A **schedule** gives each weekday a day plan, or no bells.
-- The **calendar** picks the schedule for each date. A holiday has no bells. A date range, such as exam week, replaces the regular schedule and ends by itself.
+- The **calendar** picks the schedule for each date. A holiday has no bells. A date range, such as Ramadan, replaces the regular schedule and ends by itself.
 
 ## Phases
 
