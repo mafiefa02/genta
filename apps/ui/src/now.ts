@@ -1,4 +1,8 @@
-import { dateOf as localDateOf } from "@genta/desktop/bells/localTime";
+import {
+  dateOf as localDateOf,
+  type LocalMinute,
+  timeOf as localTimeOf,
+} from "@genta/desktop/bells/localTime";
 import type { Snapshot } from "@genta/desktop/screen/contract";
 import * as DateTime from "effect/DateTime";
 
@@ -50,6 +54,13 @@ const nextToday = ({ minute, next, muted, volume }: Snapshot) =>
     : null;
 
 const RAISE = "Naikkan volume agar bel berbunyi.";
+
+/** Whether Genta has tried to ring a bell of this minute, and tries again. */
+const isTried = (today: Snapshot["today"], minute: LocalMinute) =>
+  today.some(
+    ({ status, problem, time }) =>
+      status === "coming" && problem !== null && time === localTimeOf(minute),
+  );
 
 const canStillRing = ({ today }: Snapshot) => today.some(({ status }) => status === "coming");
 
@@ -224,12 +235,12 @@ const soundingNow = AppDef.fragment((h, snapshot: Snapshot) => {
   const bell = snapshot.today.find(({ status }) => status === "ringing");
   const next = nextToday(snapshot);
   const { title, detail, isOver } = headline(snapshot);
-  const after = next
-    ? `Berikutnya ${next.name}, ${timeOf(next.minute)}.`
-    : sentences(isOver ? null : `${title}.`, detail);
+  // Below the warning of another bell there is only room for what the list does not say.
+  const hasRoom = ofToday(snapshot).length === 0;
+  const nextOne = next && hasRoom ? `Berikutnya ${next.name}, ${timeOf(next.minute)}.` : "";
+  const after = next ? nextOne : sentences(isOver ? null : `${title}.`, detail);
   return [
-    // Below the warning of another bell, a second icon only takes its place.
-    ofToday(snapshot).length === 0 &&
+    hasRoom &&
       h.div
         .class("mb-2.5 grid justify-items-center text-accent-text")
         .children(Icon(h, "bell", "size-7")),
@@ -277,6 +288,7 @@ const middle = AppDef.fragment((h, model: AppModel, snapshot: Snapshot) => {
   if (snapshot.sounding) return centered.children(soundingNow(h, snapshot), alerts);
   const next = nextToday(snapshot);
   if (next !== null) {
+    const isRetried = isTried(snapshot.today, next.minute);
     // The time holds the middle, so a name on two lines never moves it.
     return h.div
       .class(
@@ -290,8 +302,8 @@ const middle = AppDef.fragment((h, model: AppModel, snapshot: Snapshot) => {
         h.h1.class("mt-0.5 mb-1.5 text-5xl").children(timeOf(next.minute)),
         h.div(
           h.p
-            .class("callout font-semibold text-accent-text")
-            .children(countdown(snapshot.minute, next.minute)),
+            .class("callout font-semibold", isRetried ? "text-alarm" : "text-accent-text")
+            .children(isRetried ? "Belum berbunyi" : countdown(snapshot.minute, next.minute)),
           alerts,
         ),
       );

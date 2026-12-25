@@ -231,6 +231,18 @@ layer(Host, { buildPerTest: true })("App", (it) => {
           .toHaveText(
             "Bel 12.00 belum berbunyi. Pengeras suara tidak ditemukan. Sambungkan pengeras suara. Genta masih mencoba.",
           );
+        yield* play.expect(heading).toHaveText("12.00");
+        yield* play.expect(Locator.text("Belum berbunyi")).toHaveCount(2);
+        yield* play.expect(Locator.text("Sekarang")).toBeAbsent();
+      }),
+    );
+
+    it.effect("leaves the bell after a sounding one to the list", () =>
+      Effect.gen(function* () {
+        const play = yield* open(STATES.statuses());
+        yield* play.expect(heading).toHaveText("Bel sedang berbunyi");
+        yield* play.expect(Locator.text("Makan siang, 12.00")).toExist();
+        yield* play.expect(Locator.text(/^Berikutnya Lanjut/)).toBeAbsent();
       }),
     );
 
