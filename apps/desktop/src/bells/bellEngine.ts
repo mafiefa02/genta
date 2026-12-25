@@ -22,6 +22,7 @@ import {
   PlayerFailed,
   type PlayerError,
   PROBLEMS,
+  type ReadySound,
   type Sound,
   SoundPlayer,
   type SpeakerState,
@@ -30,6 +31,15 @@ import { watchSpeaker } from "./speakerWatch.ts";
 
 const LONGEST_WAIT = Duration.seconds(5);
 const RETRY_WAIT = Duration.seconds(2);
+
+type Heard = { readonly sound: Sound };
+
+/** A sound that somebody asks for, and that belongs to no bell of the week. */
+type ByHand = {
+  readonly prepared: Effect.Effect<ReadySound, PlayerError | RecordError, Scope.Scope>;
+  /** `null` for a bell that is rung by hand. */
+  readonly hearing: Heard | null;
+};
 
 /** Rings the bells of the live week for as long as its layer lives. */
 export class BellEngine extends Context.Service<
@@ -40,11 +50,22 @@ export class BellEngine extends Context.Service<
     readonly setMuted: (muted: boolean) => Effect.Effect<void, RecordError>;
     readonly sounding: Effect.Effect<boolean>;
     /**
-     * Plays the bell that ships with Genta, and ends when the sound has started. It is no bell of
-     * the week, so nothing records it. It does nothing at volume 0, or while another bell has its
-     * turn.
+     * Plays the live usual sound, and ends when it has started. It is no bell of the week, so
+     * nothing records it. It does nothing at volume 0, or while another sound has its turn. The bell
+     * that ships with Genta stands in for a file that is missing or damaged.
      */
     readonly ringNow: Effect.Effect<void, PlayerError | RecordError>;
+    /**
+     * Plays a sound for a person who chooses one. It follows the rules of `ringNow`, but nothing
+     * stands in for it, and it does end an older sound that is only heard.
+     */
+    readonly hear: (sound: Sound) => Effect.Effect<void, PlayerError | RecordError>;
+    /** What `hear` plays now. */
+    readonly heard: Effect.Effect<Heard | null>;
+    /** Ends what `hear` started, and never a bell. */
+    readonly stopHearing: Effect.Effect<void>;
+    /** Succeeds when the sound could play now. It makes no sound. */
+    readonly check: (sound: Sound) => Effect.Effect<void, PlayerError>;
     /**
      * What Genta knows about the speaker now. While someone asks, it also looks in the background
      * from time to time, but never while a sound plays.
@@ -114,14 +135,17 @@ export class BellEngine extends Context.Service<
         );
 
       let sounding = false;
-      const soundOut = (play: Effect.Effect<void, PlayerFailed>) =>
+      let heard: Heard | null = null;
+      const soundOut = (play: Effect.Effect<void, PlayerFailed>, hearing: Heard | null = null) =>
         Effect.suspend(() => {
           sounding = true;
+          heard = hearing;
           return speaker.learnFromSound(play);
         }).pipe(
           Effect.ensuring(
             Effect.sync(() => {
               sounding = false;
+              heard = null;
             }),
           ),
         );
@@ -194,17 +218,21 @@ export class BellEngine extends Context.Service<
         );
 
       const ringByHand = Effect.fn("BellEngine.ringByHand")(
-        function* (started: Deferred.Deferred<void, PlayerError | RecordError>) {
+        function* (
+          { prepared, hearing }: ByHand,
+          started: Deferred.Deferred<void, PlayerError | RecordError>,
+        ) {
           if ((yield* record.volume) === 0) return;
-          const { play } = yield* ready(null);
+          const { play } = yield* prepared;
           const volume = yield* record.volume;
-          yield* soundOut(Effect.andThen(Deferred.succeed(started, undefined), play(volume))).pipe(
-            Effect.tapError((error) => Effect.logError(error)),
-          );
+          yield* soundOut(
+            Effect.andThen(Deferred.succeed(started, undefined), play(volume)),
+            hearing,
+          ).pipe(Effect.tapError((error) => Effect.logError(error)));
         },
         Effect.scoped,
         (ringing) => oneSound.withPermit(ringing),
-        (ringing, started) =>
+        (ringing, _sound, started) =>
           Effect.onExit(ringing, (exit) =>
             Deferred.done(
               started,
@@ -213,15 +241,20 @@ export class BellEngine extends Context.Service<
             ),
           ),
       );
-      const ringNow = Effect.gen(function* () {
+      let hearing: Fiber.Fiber<void, unknown> | undefined;
+      const startByHand = Effect.fnUntraced(function* (sound: ByHand) {
         const started = yield* Deferred.make<void, PlayerError | RecordError>();
         // Nothing can run between the check and the start.
         yield* Effect.suspend(() => {
           if (Option.isSome(FiberHandle.getUnsafe(turn))) return Effect.void;
-          takeTurn(ringByHand(started));
+          const fiber = takeTurn(ringByHand(sound, started));
+          if (sound.hearing !== null) hearing = fiber;
           return Deferred.await(started);
         });
       });
+      const stopHearing = Effect.suspend(() =>
+        hearing === undefined ? Effect.void : Fiber.interrupt(hearing),
+      );
 
       let current:
         | { readonly minute: LocalMinute; readonly fiber: Fiber.Fiber<void, RecordError> }
@@ -269,7 +302,16 @@ export class BellEngine extends Context.Service<
           if (muted && current !== undefined) yield* Fiber.interrupt(current.fiber);
         }),
         sounding: Effect.sync(() => sounding),
-        ringNow,
+        ringNow: startByHand({
+          prepared: Effect.flatMap(record.live, ({ usualSound }) => prepare(usualSound)),
+          hearing: null,
+        }),
+        // A stop and then a start, so the turn is free in between and a due bell can take it.
+        hear: (sound) =>
+          Effect.andThen(stopHearing, startByHand({ prepared: ready(sound), hearing: { sound } })),
+        heard: Effect.sync(() => heard),
+        stopHearing,
+        check: (sound) => Effect.scoped(Effect.asVoid(ready(sound))),
         speaker: Effect.suspend(() => speaker.ask({ sounding })),
         knownSpeaker: speaker.known,
         stop: FiberHandle.clear(turn),
