@@ -16,7 +16,7 @@ A person brings in a sound file, makes it the usual sound of all bells, hears it
 ## How to get to it (user POV)
 
 - **Suara** above the volume shows the usual sound, and opens the list of sounds. It is not on the first run, before there is a bell.
-- In the editor, the note in the name field of a bell opens the same list for that bell. **Sama dengan bel lain** takes its own sound away.
+- In the editor, the note in the name field of a bell opens the same list for that bell. **Suara biasa (Bel bawaan)** takes its own sound away.
 - In the list, the triangle plays a sound, the cross removes one that nothing uses, and **Tambah suara…** opens the file window.
 
 ## Driving the screen with smoke.ts

@@ -175,7 +175,11 @@ export const SoundMenu = MenuDef.make({
     const isUsual = chosen === null;
     const sound = soundOf(chosen, null);
     const isGone = !isUsual && isLost(sound, sounds);
-    const says = isUsual ? "sama dengan bel lain" : `${nameOf(sound)}${isGone ? ", hilang" : ""}`;
+    const says = isUsual ? "suara biasa" : `${nameOf(sound)}${isGone ? ", hilang" : ""}`;
+    const labelOf = (option: BellSound) =>
+      option === null
+        ? `Suara biasa (${nameOf(sounds.usual.draft)})`
+        : nameOf(soundOf(option, null));
     const name = h.span.class("min-w-0 flex-1 truncate").children(nameOf(sound));
     return Popover(h, {
       props: {
@@ -199,7 +203,7 @@ export const SoundMenu = MenuDef.make({
               .ref(Option.at(index))
               .attrs({
                 type: "button",
-                title: option === null ? undefined : nameOf(file),
+                title: labelOf(option),
                 "aria-pressed": `${isOn}`,
               })
               .class("flex min-w-0 flex-1", line)
@@ -207,9 +211,7 @@ export const SoundMenu = MenuDef.make({
               .on("keydown", arrows(index, last), { preventDefault: true })
               .children(
                 h.span.class("size-4 shrink-0 text-accent-text").children(isOn && Icon(h, "check")),
-                h.span
-                  .class("truncate")
-                  .children(option === null ? "Sama dengan bel lain" : nameOf(file)),
+                h.span.class("truncate").children(labelOf(option)),
               );
             return h.li
               .key(option ?? "usual")
@@ -236,7 +238,7 @@ export const SoundMenu = MenuDef.make({
                 .attrs({
                   type: "button",
                   title: nameOf(sound),
-                  "aria-label": `Suara bel: ${says}`,
+                  "aria-label": `Suara biasa: ${says}`,
                   "aria-describedby":
                     sounds.usual.live === sounds.usual.draft ? undefined : "usual-note",
                 })
@@ -252,7 +254,7 @@ export const SoundMenu = MenuDef.make({
             : trigger
                 .attrs({
                   type: "button",
-                  title: "Pilih suara lain",
+                  title: "Pilih suara",
                   "aria-label": `Suara ${bell.label}: ${says}`,
                 })
                 .class(

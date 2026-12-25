@@ -421,7 +421,7 @@ const dateRow = CalendarDef.fragment(
           key === "Enter" && !composing ? CalendarMessage.PressedEnter({ id, field }) : undefined,
         );
     const isTypingDates = typing?.id === id && typing.field === "dates";
-    const has = bells === null ? "Tanpa bel" : "Bel lain";
+    const has = bells === null ? "Tanpa bel" : "Bel khusus";
     return h.li
       .key(id)
       .class(LINE)
@@ -453,6 +453,7 @@ const dateRow = CalendarDef.fragment(
           .class(fieldClass(false), "px-2"),
         BellsLink(h)
           .ref(BellsButton.at(id))
+          .class(bells === null && "text-muted-foreground")
           .attr("aria-label", `${has}: ${name || "tanggal baru"}`)
           .on("click", CalendarMessage.ClickedBells({ id }))
           .children(has, Icon(h, "forward", "size-3.5 text-faint")),
@@ -607,7 +608,7 @@ const list = CalendarDef.fragment((h, model: CalendarModel) => {
           .key("usual")
           .class(LINE, "text-muted-foreground")
           .children(
-            h.span.class("pl-2.25").children("Tanggal lain"),
+            h.span.class("pl-2.25").children("Hari lainnya"),
             h.span.class("pl-2.25").children("Jadwal biasa"),
             BellsLink(h)
               .attr("aria-label", "Lihat bel jadwal biasa")

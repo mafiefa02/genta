@@ -2,6 +2,8 @@ import { type BellSound, Schedule, SHIPPED_BELL, soundOf } from "@genta/desktop/
 import { Reply } from "@genta/desktop/screen/bridge";
 import type { Snapshot } from "@genta/desktop/screen/contract";
 
+import { listOf } from "./words.ts";
+
 export const { sound: Sound } = Schedule.fields;
 export type Sound = typeof Sound.Type;
 export const { sound: SoundFile } = Reply.cases.Added.fields;
@@ -42,13 +44,15 @@ export const aboutLost = ({
   const all = weeks.flatMap((week) => (week ? Object.values(week).flat() : []));
   return sounds.added
     .filter(({ isMissing, bells }) => isMissing && bells.live > 0)
-    .map(({ sound, bells }) => {
+    .map(({ sound }) => {
       const names = new Set(
         all
           .filter((bell) => soundOf(bell.sound, sounds.usual.live) === sound)
           .map(({ name }) => name),
       );
-      const who = names.size > 2 ? `${bells.live} bel` : [...names].join(" dan ");
+      // A count would take in every day of the week, and the user sees one day.
+      const some = names.size > 2 ? [...[...names].slice(0, 2), "bel lainnya"] : [...names];
+      const who = sound === sounds.usual.live ? "Semua bel dengan suara biasa" : listOf(some);
       return {
         title: `${quote(sound)} hilang`,
         detail: `${who} memakai bel bawaan sampai berkasnya ditambahkan lagi.`,

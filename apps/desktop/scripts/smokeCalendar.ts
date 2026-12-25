@@ -175,7 +175,7 @@ export const typeBellsOfToday = async (app: App, bells: ReadonlyArray<TypedBell>
     await typeIntoBell(screen, bell);
   }
   await screen.click("button", "Berlakukan");
-  await screen.find("button", `Bel lain: ${NAME}`);
+  await screen.find("button", `Bel khusus: ${NAME}`);
   await screen.click("button", "Tutup");
   await says(screen, `${NAME} sampai besok`);
   await screen.find("heading", shownTime(first.minute));

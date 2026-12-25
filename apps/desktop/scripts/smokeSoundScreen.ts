@@ -31,7 +31,7 @@ const FILE = SoundFile.make(`${NAME}.wav`);
 // Three bells, a sound for one of them, another usual sound, and pictures of both.
 const TIME_TO_TYPE_MS = 50_000;
 
-const USUAL = /^Suara bel:/;
+const USUAL = /^Suara biasa:/;
 const WAITS = `Suara “${NAME}” belum berlaku.`;
 const STILL_RINGS = "Belum berlaku. Bel masih memakai bel bawaan.";
 
@@ -249,7 +249,7 @@ export const checkSoundScreen = async (app: App, meter: SpeakerMeter | undefined
     // oxlint-disable-next-line eslint/no-await-in-loop -- see above
     await typeIntoBell(screen, bell);
   }
-  await screen.click("button", `Suara Khusus ${shownTime(both.minute)}: sama dengan bel lain`);
+  await screen.click("button", `Suara Khusus ${shownTime(both.minute)}: suara biasa`);
   await savePictures(app, screen, "sound-of-bell");
   await screen.click("button", NAME);
   await screen.find("button", `Suara Khusus ${shownTime(both.minute)}: ${NAME}`);

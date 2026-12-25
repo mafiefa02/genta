@@ -533,6 +533,27 @@ layer(Host, { buildPerTest: true })("Calendar", (it) => {
       }),
     );
 
+    it.effect("lets the dates with bells stand out among the days off", () =>
+      Effect.gen(function* () {
+        const play = yield* openCalendar(STATES.ahead());
+        const muted = /text-muted-foreground/;
+        yield* play.expect(button("Tanpa bel: Cuti bersama")).toHaveAttribute("class", muted);
+        yield* play
+          .expect(button("Bel khusus: Jam Ramadan"))
+          .toHaveAttribute("class", /^(?!.*text-muted)/);
+        yield* play.expect(says("Hari lainnya")).toExist();
+      }),
+    );
+
+    it.effect("gives a nameless row with bells the word that its label has", () =>
+      Effect.gen(function* () {
+        const nameless = dates("2027-01-21", "2027-01-21", "Libur", FASTING_WEEK);
+        const play = yield* openCalendar(makeFakeGenta(show(planned({ rows: [nameless] }))));
+        yield* play.fill("Nama Kam, 21 Jan", "");
+        yield* play.expect(field("Nama Kam, 21 Jan")).toHaveValue("Bel khusus");
+      }),
+    );
+
     it.effect("holds twenty dates and long names", () =>
       Effect.gen(function* () {
         const many = yield* openCalendar(STATES.manyRows());
@@ -564,7 +585,7 @@ layer(Host, { buildPerTest: true })("Calendar", (it) => {
         yield* play.expect(says("Jumat masih memakai bel biasa.")).toExist();
         yield* play.click(button("Berlakukan"));
         yield* play.expect(says("Sudah berlaku.")).toExist();
-        yield* play.expect(button("Bel lain: Jam Ramadan")).toExist();
+        yield* play.expect(button("Bel khusus: Jam Ramadan")).toExist();
         const bells = calendarsOf(play).at(-1)?.rows[0]?.bells;
         assert.strictEqual(bells?.monday[1]?.time, "08:00");
         assert.deepStrictEqual(bells?.friday, WEEK.friday);
@@ -598,7 +619,7 @@ layer(Host, { buildPerTest: true })("Calendar", (it) => {
         yield* play.type(field("Jam bel baru"), "9");
         yield* play.press("Enter");
         yield* play.click(button("Berlakukan"));
-        yield* play.expect(button("Bel lain: Cuti bersama")).toExist();
+        yield* play.expect(button("Bel khusus: Cuti bersama")).toExist();
       }),
     );
 
@@ -621,7 +642,7 @@ layer(Host, { buildPerTest: true })("Calendar", (it) => {
           monday: FASTING_WEEK.monday,
         });
         const play = yield* openCalendar(makeFakeGenta(show(planned({ rows: [one] }))));
-        yield* play.click(button("Bel lain: Upacara"));
+        yield* play.click(button("Bel khusus: Upacara"));
         yield* play.click(button("Hapus semua"));
         yield* play.expect(says("Tanpa bel, tanggal ini menjadi libur.")).toExist();
         yield* play.click(button("Berlakukan"));
@@ -632,7 +653,7 @@ layer(Host, { buildPerTest: true })("Calendar", (it) => {
     it.effect("can be seen day by day, and edited from there", () =>
       Effect.gen(function* () {
         const play = yield* openCalendar(STATES.stretch());
-        yield* play.click(button("Bel lain: Jam Ramadan"));
+        yield* play.click(button("Bel khusus: Jam Ramadan"));
         yield* play.expect(row("15.00")).toExist();
         yield* play.click(button("Jumat"));
         yield* play.expect(row("15.00")).toBeAbsent();
@@ -640,9 +661,9 @@ layer(Host, { buildPerTest: true })("Calendar", (it) => {
         yield* play.fill("Nama bel 11.30", "Pulang");
         yield* play.expect(says("Belum berlaku. Hanya mengubah Jam Ramadan.")).toExist();
         yield* play.click(button("Batal"));
-        yield* play.click(button("Bel lain: Jam Ramadan"));
+        yield* play.click(button("Bel khusus: Jam Ramadan"));
         yield* play.click(button("Kembali"));
-        yield* play.expect(button("Bel lain: Jam Ramadan")).toBeFocused();
+        yield* play.expect(button("Bel khusus: Jam Ramadan")).toBeFocused();
       }),
     );
 

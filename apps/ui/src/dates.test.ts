@@ -151,9 +151,9 @@ describe("split", () => {
     const nameless = { name: "" };
     assert.deepStrictEqual(
       names(row("a", "21/1", nameless), row("b", "22/1", { ...nameless, bells: WEEK })),
-      ["Libur", "Bel lain"],
+      ["Libur", "Bel khusus"],
     );
-    assert.deepStrictEqual(names(row("Libur", "21/1", { bells: WEEK })), ["Bel lain"]);
+    assert.deepStrictEqual(names(row("Libur", "21/1", { bells: WEEK })), ["Bel khusus"]);
   });
 
   it("does not care about the order of the rows", () => {

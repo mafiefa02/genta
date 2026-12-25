@@ -141,7 +141,7 @@ export const weekdaysIn = ({ from: first, to: last }: Dates) => {
 };
 
 /** The names that Genta gives, as long as the user gives none. */
-const NAMELESS = { dayOff: "Libur", bells: "Bel lain" };
+const NAMELESS = { dayOff: "Libur", bells: "Bel khusus" };
 export const isNamedByGenta = (name: string) =>
   name === "" || name === NAMELESS.dayOff || name === NAMELESS.bells;
 
