@@ -400,9 +400,8 @@ export const checkScreen = async (app: App, meter: SpeakerMeter | undefined) => 
 const SPEAKER_GONE = /pengeras suara/i;
 const PANEL = `getComputedStyle(document.querySelector('[aria-label="Sekarang"]')).backgroundColor`;
 
-/** Needs a Genta in the tray whose speaker is gone. Gives the check for when it is back. */
+/** Needs an open window and no speaker. Gives the check for when the speaker is back. */
 export const checkSpeakerGone = async (app: App) => {
-  await launchAgain(app);
   const screen = await openScreen(app);
   await subscribePage(app);
   await shownSnapshot(app, "the speaker is gone", ({ speaker }) => speaker === "absent");

@@ -5,6 +5,7 @@
 import * as NodeFS from "node:fs";
 import * as NodePath from "node:path";
 
+import { NO_BELLS } from "../src/screen/problems.ts";
 import {
   closeWindow,
   endEverything,
@@ -67,9 +68,13 @@ const checkBrokenDatabase = async () => {
 
   const app = await startApp([]);
   await waitFor("the message that no bell will ring", async () =>
-    textOfWindows(app.pid).includes("Genta tidak dapat membunyikan bel.") ? true : undefined,
+    textOfWindows(app.pid).includes(NO_BELLS.title) ? true : undefined,
   );
   await hasNoWindow(app);
+  const { tooltip, items } = await app.tray();
+  if (!tooltip.includes("tidak ada bel yang akan berbunyi") || items[0]?.label !== NO_BELLS.title) {
+    throw new Error(`Without a database, the tray says "${tooltip}".`);
+  }
   await quitFromTray(app);
   console.log("ok: Genta says that it cannot open a damaged database, and its tray still quits it");
 };

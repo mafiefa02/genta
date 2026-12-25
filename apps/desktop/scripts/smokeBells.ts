@@ -15,6 +15,7 @@ import {
 } from "./smokeApp.ts";
 import { commandFromPage, lastUpdate, subscribePage } from "./smokeBridge.ts";
 import { SPEAKER_LAG_MS, withoutSpeakers } from "./smokeSounds.ts";
+import { checkCalmAgain, checkWarnings, expectCalmTray } from "./smokeWarnings.ts";
 import type { SpeakerMeter } from "./windowsSpeaker.ts";
 
 export const MINUTE_MS = 60_000;
@@ -56,7 +57,7 @@ export const ringBecomes = async (app: App, minute: LocalMinute, status: string)
   }
 };
 
-const publishBells = async (app: App) => {
+const publishBells = async (app: App, hasMeter: boolean) => {
   const left = MINUTE_MS - (Date.now() % MINUTE_MS);
   if (left < HEAD_START_MS) await NodeTimersPromises.setTimeout(left + 100);
   const firstStart = Math.ceil(Date.now() / MINUTE_MS) * MINUTE_MS;
@@ -65,9 +66,13 @@ const publishBells = async (app: App) => {
     { minute: addMinutes(now, 1), start: firstStart },
     { minute: addMinutes(now, 2), start: firstStart + MINUTE_MS },
     { minute: addMinutes(now, 3), start: firstStart + 2 * MINUTE_MS },
+    // The free minute before each of these leaves time for a warning, and for the window.
+    { minute: addMinutes(now, 5), start: firstStart + 4 * MINUTE_MS },
+    { minute: addMinutes(now, 8), start: firstStart + 7 * MINUTE_MS },
   ] as const;
 
-  const today = bells.map(({ minute }) => ({
+  // Without a meter, nobody takes the speaker away, and the last two would ring into later checks.
+  const today = (hasMeter ? bells : bells.slice(0, 3)).map(({ minute }) => ({
     time: timeOf(minute),
     name: `Bel ${minute}`,
     sound: null,
@@ -82,7 +87,7 @@ type Options = {
   readonly meter: SpeakerMeter | undefined;
   readonly startArgs: ReadonlyArray<string>;
   readonly onRestart: (app: App) => Promise<void>;
-  /** Runs in the minute of a bell that has no speaker. Its result runs when the speaker is back. */
+  /** Runs with an open window and no speaker. Its result runs when the speaker is back. */
   readonly onSpeakerGone: (app: App) => Promise<() => Promise<void>>;
 };
 
@@ -96,7 +101,7 @@ export const checkBells = async (options: Options) => {
   // Windows still plays the end of the sound before this check.
   await NodeTimersPromises.setTimeout(SPEAKER_LAG_MS);
   const published = Date.now();
-  const [rang, cut, missed] = await publishBells(app);
+  const [rang, cut, missed, risky, back] = await publishBells(app, meter !== undefined);
   await subscribePage(app);
 
   const restart = async (minute: LocalMinute, args: ReadonlyArray<string>) => {
@@ -155,15 +160,18 @@ export const checkBells = async (options: Options) => {
     const { silentSince, checkReturn } = await withoutSpeakers(meter, async () => {
       if (Date.now() >= missed.start) throw new Error("The speaker turned off too late.");
       const since = Date.now();
-      const check = await options.onSpeakerGone(app);
       await sleepUntil(missed.start + MINUTE_MS);
-      return { silentSince: since, checkReturn: check };
+      await checkWarnings(app, { missed, risky });
+      return { silentSince: since, checkReturn: await options.onSpeakerGone(app) };
     });
     await NodeTimersPromises.setTimeout(NEXT_LOOK_MS);
     staysSilent(silentSince, "A bell without a speaker");
     await expectRing(app, { minute: missed.minute, status: "missed", problem: "no-speaker" });
+    await expectRing(app, { minute: risky.minute, status: "missed", problem: "no-speaker" });
     console.log("ok: a bell without a speaker is missed, and does not ring late");
     await checkReturn();
+    await checkCalmAgain(app, { missed, risky }, back);
+    await ringBecomes(app, back.minute, "rang");
   }
 
   const checkRecord = async (later: App) => {
@@ -171,8 +179,13 @@ export const checkBells = async (options: Options) => {
     await expectRing(later, { minute: cut.minute, status: "interrupted", problem: null });
     if (meter !== undefined) {
       await expectRing(later, { minute: missed.minute, status: "missed", problem: "no-speaker" });
+      await expectRing(later, { minute: risky.minute, status: "missed", problem: "no-speaker" });
     }
     console.log("ok: the record is still there after a quit and a start");
+    const repeated = await later.notifications();
+    if (repeated.length > 0) throw new Error(`Genta warns again: ${JSON.stringify(repeated)}.`);
+    await expectCalmTray(later);
+    console.log("ok: a start repeats no old warning");
   };
   return { app, checkRecord };
 };
