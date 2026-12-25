@@ -26,7 +26,7 @@ import {
 } from "./smokeApp.ts";
 import { checkBells, checkTimeZone } from "./smokeBells.ts";
 import { checkBridge, checkUpdatesStop } from "./smokeBridge.ts";
-import { checkCalendar } from "./smokeCalendar.ts";
+import { checkCalendar, typeBellsOfToday } from "./smokeCalendar.ts";
 import {
   checkDisabledEntry,
   checkEntryStaysAway,
@@ -122,6 +122,7 @@ try {
     app: first,
     meter,
     startArgs: ["--start-in-tray"],
+    typeBells: typeBellsOfToday,
     onRestart: async (app) => {
       await visiblePage(app);
       if (isInstalled) await checkEntryStaysAway(app);

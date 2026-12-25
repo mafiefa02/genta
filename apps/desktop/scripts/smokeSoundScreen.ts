@@ -36,7 +36,7 @@ const WAITS = `Suara “${NAME}” belum berlaku.`;
 const STILL_RINGS = "Belum berlaku. Bel masih memakai bel bawaan.";
 
 /** Saves a state in light and dark. An open list closes when the page hides, so nothing hides it. */
-const savePictures = async (
+export const savePictures = async (
   app: App,
   screen: ScreenPage,
   state: string,
@@ -65,7 +65,7 @@ const savePictures = async (
   }
 };
 
-const says = (screen: ScreenPage, text: string) =>
+export const says = (screen: ScreenPage, text: string) =>
   waitFor(`the screen to say "${text}"`, async () =>
     (await screen.evaluate("document.body.innerText")).includes(text) ? true : undefined,
   );

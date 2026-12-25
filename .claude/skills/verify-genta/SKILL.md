@@ -55,7 +55,7 @@ Before you blame the app, check these:
 | The screen: first day, edit, ring by hand, mute, and volume 0 | macOS, Windows | [use-the-screen](features/use-the-screen.md) |
 | Sounds that a person brings in, and the usual sound           | macOS, Windows | [own-sounds](features/own-sounds.md)         |
 | The screen: sounds of the bells, and bells without a weekday  | macOS, Windows | [own-sounds](features/own-sounds.md)         |
-| A day off, its early end, and a date with bells of its own    | macOS, Windows | [calendar](features/calendar.md)             |
+| The screen: a day off, its early end, and bells for one date  | macOS, Windows | [calendar](features/calendar.md)             |
 | The screen without a speaker                                  | Windows        | [use-the-screen](features/use-the-screen.md) |
 | A bell rings, a restart repeats nothing, a quit cuts a bell   | macOS, Windows | [ring-bells](features/ring-bells.md)         |
 | A bell without a speaker, and a change of the time zone       | Windows        | [ring-bells](features/ring-bells.md)         |
@@ -69,7 +69,7 @@ What to run after a change:
 - **The engine, the database, or the clock** (`src/bells`): run the tests in `src/bells`, then the harness on both systems. When the rules change, also read the `verify-bell-engine` skill if the repo has it. It checks the design, and this skill checks the app.
 - **The sound player** (`src/sound`): the harness on Windows. Only that run measures sound at the speaker.
 - **The sounds that a person brings in** (`soundFolder.ts`, `connectWindow.ts`): run `sounds.test.ts` in `src/screen`, then the harness on Windows. Click through the file window by hand on Windows, because no script can.
-- **The calendar** (`calendar.ts`, `ringRecord.ts`): run both files `calendar.test.ts`, then the harness on both systems. Only the tests change the date.
+- **The calendar** (`calendar.ts`, `ringRecord.ts`, and `Calendar.ts` in `apps/ui`): run both files `calendar.test.ts` and `Calendar.play.test.ts`, then the harness on both systems. Only the tests change the date.
 - **The window bridge** (`src/screen`, `mainWindow.ts`): run the tests in `src/screen`, then the harness on both systems. The tests cover what is sent and when. Only the harness covers the preload, the sender check, and the close of a real window.
 - **The screen** (`apps/ui`): run the tests in `apps/ui`, then the harness on both systems. The tests use a fake Genta. Only the harness joins the real screen to the real main process.
 - **The warnings** (`watchTroubles.ts`, `notifications.ts`, `problems.ts`): run `watchTroubles.test.ts` and `problems.test.ts`, then the harness on Windows. A run on macOS raises no warning.

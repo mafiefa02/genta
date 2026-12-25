@@ -30,12 +30,6 @@ export const askAboutCalendar = async (app: App, command: CalendarCommand) =>
     await askPage(app, `window.genta.run(${encodeCalendarCommand(command)}).then(JSON.stringify)`),
   );
 
-/** Sends a command about dates from the page, and fails when Genta did not do it. */
-export const calendarCommand = async (app: App, command: CalendarCommand) => {
-  const reply = await askAboutCalendar(app, command);
-  if (reply._tag !== "Done") throw new Error(`${command._tag} ended as ${JSON.stringify(reply)}.`);
-};
-
 /** Makes the page listen. The page remembers only the last update. */
 export const subscribePage = (app: App) =>
   askPage(
