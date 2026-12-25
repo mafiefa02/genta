@@ -1,6 +1,6 @@
 # Genta
 
-Genta rings a school's bells from a Windows computer. Set the schedule once, connect the speakers, and it rings from the system tray, with or without internet.
+Genta rings scheduled bells from a Windows computer, for any place that runs on a timetable. Set the schedule once, connect the speakers, and it rings from the system tray, with or without internet.
 
 Version 2 is a rewrite and is not ready for use. [docs/plan.md](docs/plan.md) says what comes next.
 

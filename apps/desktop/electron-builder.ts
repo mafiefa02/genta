@@ -17,7 +17,7 @@ const config: Configuration = {
   win: { target: { target: "nsis", arch: "x64" }, icon: "build/icon.ico" },
   nsis: {
     oneClick: true,
-    // School staff often have no administrator password.
+    // The person who installs Genta may have no administrator password.
     perMachine: false,
     artifactName: "Genta-Setup-${version}.${ext}",
   },
