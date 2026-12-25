@@ -9,7 +9,7 @@ import * as SqlClient from "effect/sql/SqlClient";
 import { BellEngine } from "../bells/bellEngine.ts";
 import { timeOf } from "../bells/localTime.ts";
 import { type Day, type RecordError, RingRecord } from "../bells/ringRecord.ts";
-import { ScheduleId, toRingingWeek, type WeekPlan } from "../bells/schedule.ts";
+import { ScheduleId, toRingingPlan, type WeekPlan } from "../bells/schedule.ts";
 import { Schedules } from "../bells/schedules.ts";
 import { type PlayerError, PROBLEMS, type Sound, type SoundFile } from "../bells/soundPlayer.ts";
 import { SoundFolder } from "../sound/soundFolder.ts";
@@ -41,7 +41,7 @@ export const bellOf = ({ minute, name, status, problem }: Day["rings"][number]) 
 const usesOf = (plan: WeekPlan) => {
   const uses = new Map<SoundFile, number>();
   if (plan.usualSound !== null) uses.set(plan.usualSound, 0);
-  for (const { sound } of Object.values(toRingingWeek(plan)).flat()) {
+  for (const { sound } of Object.values(toRingingPlan(plan).week).flat()) {
     if (sound !== null) uses.set(sound, (uses.get(sound) ?? 0) + 1);
   }
   return uses;

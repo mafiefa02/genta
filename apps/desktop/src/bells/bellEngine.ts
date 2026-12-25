@@ -41,7 +41,7 @@ type ByHand = {
   readonly hearing: Heard | null;
 };
 
-/** Rings the bells of the live week for as long as its layer lives. */
+/** Rings the bells of the live plan for as long as its layer lives. */
 export class BellEngine extends Context.Service<
   BellEngine,
   {

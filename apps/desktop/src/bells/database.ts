@@ -7,6 +7,8 @@ import * as SqlClient from "effect/sql/SqlClient";
 const NO_BELLS =
   '{"monday":[],"tuesday":[],"wednesday":[],"thursday":[],"friday":[],"saturday":[],"sunday":[]}';
 
+const NO_DATES = '{"rows":[],"later":null}';
+
 const createTables = Effect.gen(function* () {
   const sql = yield* SqlClient.SqlClient;
   yield* sql`
@@ -73,12 +75,26 @@ const addUsualSound = Effect.gen(function* () {
   yield* sql`UPDATE engine SET published_week = live_week`;
 });
 
+/**
+ * `live_calendar` keeps only sounds that can play, as `live_week` does. `published_calendar` is the
+ * same as the user edited it. `ended_row` is the row that somebody ended early, as it was before.
+ */
+const addCalendar = Effect.gen(function* () {
+  const sql = yield* SqlClient.SqlClient;
+  const noDates = sql.literal(`'${NO_DATES}'`);
+  yield* sql`ALTER TABLE schedule ADD COLUMN calendar TEXT NOT NULL DEFAULT ${noDates}`;
+  yield* sql`ALTER TABLE engine ADD COLUMN live_calendar TEXT NOT NULL DEFAULT ${noDates}`;
+  yield* sql`ALTER TABLE engine ADD COLUMN published_calendar TEXT NOT NULL DEFAULT ${noDates}`;
+  yield* sql`ALTER TABLE engine ADD COLUMN ended_row TEXT`;
+});
+
 const migrations = SqliteMigrator.layer({
   loader: SqliteMigrator.fromRecord({
     "0001_create_tables": createTables,
     "0002_add_volume": addVolume,
     "0003_add_mute": addMute,
     "0004_add_usual_sound": addUsualSound,
+    "0005_add_calendar": addCalendar,
   }),
 });
 

@@ -9,6 +9,7 @@ import {
   type DayPlan,
   DayPlanId,
   everyDay,
+  NO_DATES,
   type Schedule,
   ScheduleId,
   SHIPPED_BELL,
@@ -33,6 +34,7 @@ const semester: Schedule = {
   id: ScheduleId.make("semester"),
   name: "Semester 1",
   sound: SoundFile.make("lonceng.mp3"),
+  calendar: NO_DATES,
   ...everyDay((day) => (day === "sunday" ? null : regular.id)),
 };
 

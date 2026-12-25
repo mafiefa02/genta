@@ -10,23 +10,35 @@ import type * as SqlError from "effect/sql/SqlError";
 import * as SqlSchema from "effect/sql/SqlSchema";
 import * as Struct from "effect/Struct";
 
-import { LocalClock } from "./localClock.ts";
 import {
-  addDays,
-  addMinutes,
-  dateOf,
-  LocalDate,
-  LocalMinute,
-  LocalTime,
-  toMinute,
-  weekdayOf,
-} from "./localTime.ts";
-import { RingingWeek, type ScheduleId, toRingingWeek, Week, type WeekPlan } from "./schedule.ts";
+  bellsBetween,
+  CalendarOutdated,
+  type DueBell,
+  endRow,
+  overlapOf,
+  RowsOverlap,
+  withHistory,
+} from "./calendar.ts";
+import { LocalClock } from "./localClock.ts";
+import { addDays, addMinutes, dateOf, lastMinuteOf, LocalDate, LocalMinute } from "./localTime.ts";
+import {
+  Calendar,
+  CalendarRow,
+  type CalendarRowId,
+  RingingCalendar,
+  type RingingPlan,
+  RingingWeek,
+  type ScheduleId,
+  toRingingPlan,
+  Week,
+  type WeekPlan,
+} from "./schedule.ts";
 import { Schedules } from "./schedules.ts";
 import { Problem, Sound, Volume } from "./soundPlayer.ts";
 
 const HISTORY_DAYS = 31;
-const LAST_TIME = LocalTime.make("23:59");
+/** A long shutdown can hide the next bell. Behind a year, nobody waits for it any more. */
+const LOOK_AHEAD_DAYS = 366;
 
 const RingState = Schema.Literals([
   "waiting",
@@ -51,6 +63,12 @@ export type Ring = typeof Ring.Type;
 
 const WeekJson = Schema.fromJsonString(Week);
 const encodeWeek = Schema.encodeEffect(WeekJson);
+const CalendarJson = Schema.fromJsonString(Calendar);
+const encodeCalendar = Schema.encodeEffect(CalendarJson);
+const RingingCalendarJson = Schema.fromJsonString(RingingCalendar);
+const encodeRingingCalendar = Schema.encodeEffect(RingingCalendarJson);
+const EndedRow = Schema.NullOr(Schema.fromJsonString(CalendarRow));
+const encodeEndedRow = Schema.encodeEffect(EndedRow);
 
 const EngineRow = Schema.Struct({
   /** The week that rings. A publish works out which sound each bell plays. */
@@ -58,17 +76,20 @@ const EngineRow = Schema.Struct({
   /** The live week as the user edited it. The engine never rings by it. */
   published_week: WeekJson,
   usual_sound: Sound,
+  /** The calendar that rings, and the same as the user edited it. */
+  live_calendar: RingingCalendarJson,
+  published_calendar: CalendarJson,
+  /** The row that somebody ended early, as it was before. A publish forgets it. */
+  ended_row: EndedRow,
   /** The last minute that has been caught up. It is `null` until the first look. */
   position: Schema.NullOr(LocalMinute),
   /** The position before the clock jumped by more than `HISTORY_DAYS`. */
   return_to: Schema.NullOr(LocalMinute),
   volume: Volume,
-  /** The date on which no bell of the live week makes a sound. */
+  /** The date on which no bell of the live plan makes a sound. */
   muted_on: Schema.NullOr(LocalDate),
 });
 type EngineRow = typeof EngineRow.Type;
-
-type ComingBell = Pick<Ring, "minute" | "name" | "sound">;
 
 type RingStatus = Exclude<RingState, "withdrawn"> | "missed";
 
@@ -78,7 +99,7 @@ const statusOf = ({ state, minute }: Ring, now: LocalMinute): RingStatus =>
 export type Day = {
   readonly rings: ReadonlyArray<Omit<Ring, "state"> & { readonly status: RingStatus }>;
   /** The bells that are not in the record yet. Only today has any. */
-  readonly coming: ReadonlyArray<ComingBell>;
+  readonly coming: ReadonlyArray<DueBell>;
 };
 
 /** A bell of the minute rang, tried to ring, or was muted. The minute never rings again. */
@@ -89,17 +110,31 @@ const isOver = (rings: ReadonlyArray<Ring>) =>
 type Overview = {
   readonly minute: LocalMinute;
   readonly today: Day;
-  /** The first bell of the next seven days that has not had its minute and is not muted. */
-  readonly next: Pick<ComingBell, "minute" | "name"> | null;
+  /** The first bell of the next 366 days that has not had its minute and is not muted. */
+  readonly next: Pick<DueBell, "minute" | "name"> | null;
   readonly live: WeekPlan;
+  /** The row that `undoEnd` can bring back. */
+  readonly ended: CalendarRow | null;
   readonly muted: boolean;
   readonly volume: Volume;
 };
 
-const planOf = ({ published_week, usual_sound }: EngineRow): WeekPlan => ({
-  week: published_week,
-  usualSound: usual_sound,
+/** The live plan as the user edited it. */
+const planOf = (engine: EngineRow): WeekPlan => ({
+  week: engine.published_week,
+  usualSound: engine.usual_sound,
+  calendar: engine.published_calendar,
 });
+
+/** The live plan as it rings. */
+const ringingPlanOf = ({ live_week, live_calendar }: EngineRow): RingingPlan => ({
+  week: live_week,
+  calendar: live_calendar,
+});
+
+/** Nothing comes back when the dates of the row are over. */
+const endedAt = ({ ended_row }: EngineRow, now: LocalMinute) =>
+  ended_row !== null && dateOf(now) <= ended_row.to ? ended_row : null;
 
 const earliest = Order.min<LocalMinute>(Order.String);
 const latest = Order.max<LocalMinute>(Order.String);
@@ -117,18 +152,6 @@ const reachedBy = ({ position }: EngineRow, now: LocalMinute) =>
  */
 const muteAt = ({ muted_on }: EngineRow, now: LocalMinute) =>
   muted_on !== null && muted_on <= dateOf(now) ? muted_on : null;
-
-/** The bells of the week in the minutes after `after`, up to and including `until`. */
-const bellsBetween = (week: RingingWeek, after: LocalMinute, until: LocalMinute) => {
-  const found: Array<ComingBell> = [];
-  for (let date = dateOf(after); date <= dateOf(until); date = addDays(date, 1)) {
-    for (const { time, name, sound } of week[weekdayOf(date)]) {
-      const minute = toMinute(date, time);
-      if (after < minute && minute <= until) found.push({ minute, name, sound });
-    }
-  }
-  return Arr.sortWith(found, (bell) => bell.minute, Order.String);
-};
 
 const shiftDays = (minute: LocalMinute, days: number) => addMinutes(minute, days * 24 * 60);
 
@@ -166,10 +189,22 @@ export class RingRecord extends Context.Service<
     ) => Effect.Effect<void, SqlError.SqlError>;
     /** Closes the rings that a crash or a failed write left as `ringing`. */
     readonly interruptRinging: Effect.Effect<void, SqlError.SqlError>;
-    /** Makes the schedule and its usual sound live from the next minute on. */
+    /** Makes the schedule, its usual sound, and its calendar live from the next minute on. */
     readonly publish: (
       id: ScheduleId,
     ) => Effect.Effect<void, RecordError | Cause.NoSuchElementError>;
+    /**
+     * Ends a row of the live calendar that covers today, from the next minute on. A draft that has
+     * the row loses the same dates, or the next publish would bring them back.
+     */
+    readonly endRow: (
+      draft: ScheduleId,
+      id: CalendarRowId,
+    ) => Effect.Effect<void, RecordError | CalendarOutdated>;
+    /** Brings back the row that `endRow` ended last, here and in the draft. */
+    readonly undoEnd: (
+      draft: ScheduleId,
+    ) => Effect.Effect<void, RecordError | CalendarOutdated | RowsOverlap>;
     /** Mutes the bells of today that have not been claimed, or lets the later ones ring again. */
     readonly setMuted: (muted: boolean) => Effect.Effect<void, RecordError>;
     /** Every sound that starts from now on plays at it. At 0, a bell that comes due is muted. */
@@ -219,8 +254,16 @@ export class RingRecord extends Context.Service<
           sql`SELECT * FROM ring WHERE minute > ${after} AND minute <= ${until}`,
       });
 
+      /** The minutes ahead that never ring again. Only a clock that was wrong leaves any. */
+      const minutesOver = SqlSchema.findAll({
+        Request: Schema.Struct({ after: LocalMinute, until: LocalMinute }),
+        Result: Schema.Struct({ minute: LocalMinute }),
+        execute: ({ after, until }) =>
+          sql`SELECT DISTINCT minute FROM ring WHERE minute > ${after} AND minute <= ${until} AND state NOT IN ('waiting', 'withdrawn')`,
+      });
+
       const recordBells = Effect.fnUntraced(function* (
-        bells: ReadonlyArray<ComingBell>,
+        bells: ReadonlyArray<DueBell>,
         recorded: ReadonlyArray<Ring>,
         now: LocalMinute,
         mutedOn: LocalDate | null,
@@ -261,7 +304,8 @@ export class RingRecord extends Context.Service<
       const catchUp = Effect.gen(function* () {
         const now = yield* clock.minute;
         const engine = yield* readEngine;
-        const { live_week: week, position, return_to: setAside, volume } = engine;
+        const { position, return_to: setAside, volume } = engine;
+        const plan = ringingPlanOf(engine);
         const mutedOn = muteAt(engine, now);
 
         if (now !== position) {
@@ -292,7 +336,7 @@ export class RingRecord extends Context.Service<
             shiftDays(now, -HISTORY_DAYS),
           );
           yield* recordBells(
-            bellsBetween(week, after, now),
+            [...bellsBetween(plan, after, now)],
             yield* ringsBetween({ after, until: now }),
             now,
             mutedOn,
@@ -307,7 +351,7 @@ export class RingRecord extends Context.Service<
           waiting: yield* waiting(now),
           bellNextMinute:
             volume > 0 &&
-            bellsBetween(week, now, addMinutes(now, 1)).some(
+            bellsBetween(plan, now, addMinutes(now, 1)).some(
               ({ minute }) => dateOf(minute) !== mutedOn,
             ),
         };
@@ -324,7 +368,7 @@ export class RingRecord extends Context.Service<
         );
         // A minute that rang under a wrong date does not ring again.
         const recorded = new Set(Arr.map(rings, ({ minute }) => minute));
-        const yesterdayEnd = toMinute(addDays(date, -1), LAST_TIME);
+        const yesterdayEnd = lastMinuteOf(addDays(date, -1));
         return {
           rings: Arr.map(rings, (ring) => ({
             ...Struct.omit(ring, ["state"]),
@@ -332,13 +376,46 @@ export class RingRecord extends Context.Service<
           })),
           coming:
             date === dateOf(now)
-              ? bellsBetween(
-                  engine.live_week,
-                  latest(reached, yesterdayEnd),
-                  toMinute(date, LAST_TIME),
-                ).filter(({ minute }) => !recorded.has(minute))
+              ? [
+                  ...bellsBetween(
+                    ringingPlanOf(engine),
+                    latest(reached, yesterdayEnd),
+                    lastMinuteOf(date),
+                  ),
+                ].filter(({ minute }) => !recorded.has(minute))
               : [],
         };
+      });
+
+      /** The one place that changes what rings. Only a catch-up may come before it. */
+      const makeLive = Effect.fnUntraced(function* (plan: WeekPlan, ended: CalendarRow | null) {
+        const ringing = toRingingPlan(plan);
+        yield* sql`UPDATE engine SET ${sql.update({
+          live_week: yield* encodeWeek(ringing.week),
+          published_week: yield* encodeWeek(plan.week),
+          usual_sound: plan.usualSound,
+          live_calendar: yield* encodeRingingCalendar(ringing.calendar),
+          published_calendar: yield* encodeCalendar(plan.calendar),
+          ended_row: yield* encodeEndedRow(ended),
+        })}`;
+      });
+
+      /** Changes the live rows, and those of the draft when somebody has saved one. */
+      const changeRows = Effect.fnUntraced(function* (
+        draft: ScheduleId,
+        ended: CalendarRow | null,
+        change: (rows: Calendar["rows"]) => Calendar["rows"],
+      ) {
+        const live = planOf(yield* readEngine);
+        const rows = change(live.calendar.rows);
+        yield* makeLive({ ...live, calendar: { ...live.calendar, rows } }, ended);
+        const saved = yield* schedules
+          .weekPlan(draft)
+          .pipe(Effect.catchTags({ NoSuchElementError: () => Effect.succeed(null) }));
+        if (saved === null) return rows;
+        const drafted = change(saved.calendar.rows);
+        yield* schedules.saveCalendar(draft, { ...saved.calendar, rows: drafted });
+        return drafted;
       });
 
       return RingRecord.of({
@@ -368,11 +445,36 @@ export class RingRecord extends Context.Service<
         interruptRinging: sql`UPDATE ring SET state = 'interrupted' WHERE state = 'ringing'`,
 
         publish: Effect.fn("RingRecord.publish")(function* (id) {
-          yield* catchUp;
+          const { minute } = yield* catchUp;
           const plan = yield* schedules.weekPlan(id);
-          const live = yield* encodeWeek(toRingingWeek(plan));
-          const published = yield* encodeWeek(plan.week);
-          yield* sql`UPDATE engine SET live_week = ${live}, published_week = ${published}, usual_sound = ${plan.usualSound}`;
+          const live = planOf(yield* readEngine);
+          const calendar = withHistory(plan.calendar, live.calendar, dateOf(minute));
+          yield* makeLive({ ...plan, calendar }, null);
+          // After a clock that is set back, the history would otherwise look like a waiting change.
+          yield* schedules.saveCalendar(id, calendar);
+        }, sql.withTransaction),
+
+        endRow: Effect.fn("RingRecord.endRow")(function* (draft, id) {
+          const today = dateOf((yield* catchUp).minute);
+          const { calendar } = planOf(yield* readEngine);
+          const row = calendar.rows.find((each) => each.id === id);
+          if (row === undefined || today < row.from || row.to < today) {
+            return yield* new CalendarOutdated();
+          }
+          return yield* changeRows(draft, row, (rows) => endRow(rows, id, today));
+        }, sql.withTransaction),
+
+        undoEnd: Effect.fn("RingRecord.undoEnd")(function* (draft) {
+          const { minute } = yield* catchUp;
+          const ended = endedAt(yield* readEngine, minute);
+          if (ended === null) return yield* new CalendarOutdated();
+          const rows = yield* changeRows(draft, null, (before) => [
+            ended,
+            ...before.filter(({ id }) => id !== ended.id),
+          ]);
+          // The draft may have other bells for these dates by now.
+          const overlap = overlapOf(rows.filter(({ to }) => dateOf(minute) <= to));
+          return overlap === null ? undefined : yield* new RowsOverlap({ rows: overlap });
         }, sql.withTransaction),
 
         // Like a publish, it first records the bells that passed before it.
@@ -398,18 +500,20 @@ export class RingRecord extends Context.Service<
 
           // The bells of this minute are in the record, unless the loop is behind the clock.
           const after = latest(reachedBy(engine, now), addMinutes(now, -1));
-          const until = toMinute(addDays(date, 7), LAST_TIME);
-          const ahead = Arr.groupBy(yield* ringsBetween({ after, until }), ({ minute }) => minute);
+          const until = lastMinuteOf(addDays(date, LOOK_AHEAD_DAYS));
+          const rungAhead = yield* minutesOver({ after, until });
+          const over = new Set(Arr.map(rungAhead, ({ minute }) => minute));
           const next =
             today.rings.find(({ status }) => status === "waiting") ??
-            bellsBetween(engine.live_week, after, until).find(
-              ({ minute }) => dateOf(minute) !== mutedOn && !isOver(ahead[minute] ?? []),
+            bellsBetween(ringingPlanOf(engine), after, until).find(
+              ({ minute }) => dateOf(minute) !== mutedOn && !over.has(minute),
             );
           return {
             minute: now,
             today,
             next: next ?? null,
             live: planOf(engine),
+            ended: endedAt(engine, now),
             muted: mutedOn === date,
             volume: engine.volume,
           };

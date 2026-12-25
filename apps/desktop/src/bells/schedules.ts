@@ -7,11 +7,24 @@ import * as SqlClient from "effect/sql/SqlClient";
 import type * as SqlError from "effect/sql/SqlError";
 import * as SqlSchema from "effect/sql/SqlSchema";
 
-import { DayPlan, DayPlanId, everyDay, Schedule, ScheduleId, type WeekPlan } from "./schedule.ts";
+import {
+  Calendar,
+  DayPlan,
+  DayPlanId,
+  everyDay,
+  Schedule,
+  ScheduleId,
+  type WeekPlan,
+} from "./schedule.ts";
 
 const DayPlanRow = Schema.Struct({
   ...DayPlan.fields,
   bells: Schema.fromJsonString(DayPlan.fields.bells),
+});
+
+const ScheduleRow = Schema.Struct({
+  ...Schedule.fields,
+  calendar: Schema.fromJsonString(Calendar),
 });
 
 type StoreError = SqlError.SqlError | Schema.SchemaError;
@@ -28,7 +41,9 @@ export class Schedules extends Context.Service<
     readonly schedules: Effect.Effect<ReadonlyArray<Schedule>, StoreError>;
     /** Saves it as a schedule in which every weekday has a day plan of its own. */
     readonly saveWeekPlan: (id: ScheduleId, plan: WeekPlan) => Effect.Effect<void, StoreError>;
-    /** The bells that the schedule gives each weekday now, and their usual sound. */
+    /** Replaces the calendar of a schedule, and does nothing when there is no such schedule. */
+    readonly saveCalendar: (id: ScheduleId, calendar: Calendar) => Effect.Effect<void, StoreError>;
+    /** The bells that the schedule gives each weekday now, their usual sound, and the calendar. */
     readonly weekPlan: (
       id: ScheduleId,
     ) => Effect.Effect<WeekPlan, StoreError | Cause.NoSuchElementError>;
@@ -46,7 +61,7 @@ export class Schedules extends Context.Service<
       });
       const findSchedule = SqlSchema.findOne({
         Request: ScheduleId,
-        Result: Schedule,
+        Result: ScheduleRow,
         execute: (id) => sql`SELECT * FROM schedule WHERE id = ${id}`,
       });
       const bellsOf = (id: DayPlanId | null) =>
@@ -58,9 +73,15 @@ export class Schedules extends Context.Service<
           sql`INSERT INTO day_plan ${sql.insert(row)} ON CONFLICT (id) DO UPDATE SET ${sql.update(row, ["id"])}`,
       });
       const saveSchedule = SqlSchema.void({
-        Request: Schedule,
+        Request: ScheduleRow,
         execute: (row) =>
           sql`INSERT INTO schedule ${sql.insert(row)} ON CONFLICT (id) DO UPDATE SET ${sql.update(row, ["id"])}`,
+      });
+
+      const saveCalendar = SqlSchema.void({
+        Request: Schema.Struct({ id: ScheduleId, calendar: ScheduleRow.fields.calendar }),
+        execute: ({ id, calendar }) =>
+          sql`UPDATE schedule SET calendar = ${calendar} WHERE id = ${id}`,
       });
 
       return Schedules.of({
@@ -73,20 +94,22 @@ export class Schedules extends Context.Service<
         saveSchedule,
         schedules: SqlSchema.findAll({
           Request: Schema.Void,
-          Result: Schedule,
+          Result: ScheduleRow,
           execute: () => sql`SELECT * FROM schedule ORDER BY name, id`,
         })(),
-        saveWeekPlan: Effect.fn("Schedules.saveWeekPlan")(function* (id, { week, usualSound }) {
+        saveWeekPlan: Effect.fn("Schedules.saveWeekPlan")(function* (id, plan) {
+          const { week, usualSound, calendar } = plan;
           const planOf = everyDay((day) => DayPlanId.make(`${id}-${day}`));
           yield* Effect.all(
             everyDay((day) => saveDayPlan({ id: planOf[day], name: day, bells: week[day] })),
           );
-          yield* saveSchedule({ id, name: id, sound: usualSound, ...planOf });
+          yield* saveSchedule({ id, name: id, sound: usualSound, calendar, ...planOf });
         }, sql.withTransaction),
+        saveCalendar: (id, calendar) => saveCalendar({ id, calendar }),
         weekPlan: Effect.fn("Schedules.weekPlan")(function* (id) {
           const schedule = yield* findSchedule(id);
           const week = yield* Effect.all(everyDay((day) => bellsOf(schedule[day])));
-          return { week, usualSound: schedule.sound };
+          return { week, usualSound: schedule.sound, calendar: schedule.calendar };
         }),
       });
     }),

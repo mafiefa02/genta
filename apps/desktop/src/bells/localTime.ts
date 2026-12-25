@@ -39,6 +39,8 @@ export type Weekday = typeof Weekday.Type;
 
 export const toMinute = (date: LocalDate, time: LocalTime) => LocalMinute.make(`${date} ${time}`);
 
+export const lastMinuteOf = (date: LocalDate) => LocalMinute.make(`${date} 23:59`);
+
 export const dateOf = (minute: LocalMinute) => LocalDate.make(minute.slice(0, 10));
 
 export const timeOf = (minute: LocalMinute) => LocalTime.make(minute.slice(11));

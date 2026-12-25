@@ -165,11 +165,15 @@ layer(NodeServices.layer)("the usual sound", (it) => {
         const sql = yield* SqlClient.SqlClient;
         yield* publish({ monday });
         yield* run({ _tag: "SaveDraft", week: { ...EMPTY, monday: monday.slice(1) } });
-        // What the version before this one left on the disk.
+        // What the version before the usual sound left on the disk.
         yield* sql`ALTER TABLE schedule DROP COLUMN sound`;
         yield* sql`ALTER TABLE engine DROP COLUMN usual_sound`;
         yield* sql`ALTER TABLE engine DROP COLUMN published_week`;
-        yield* sql`DELETE FROM effect_sql_migrations WHERE migration_id = 4`;
+        yield* sql`ALTER TABLE schedule DROP COLUMN calendar`;
+        yield* sql`ALTER TABLE engine DROP COLUMN live_calendar`;
+        yield* sql`ALTER TABLE engine DROP COLUMN published_calendar`;
+        yield* sql`ALTER TABLE engine DROP COLUMN ended_row`;
+        yield* sql`DELETE FROM effect_sql_migrations WHERE migration_id >= 4`;
       }).pipe(runGenta);
 
       yield* Effect.gen(function* () {
