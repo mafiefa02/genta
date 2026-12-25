@@ -82,7 +82,13 @@ const obey = (snapshot: Snapshot, command: Command): Snapshot =>
     DiscardDraft: () => ({ ...snapshot, draft: snapshot.live }),
     Publish: () => publish(snapshot),
     RingNow: () => ({ ...snapshot, sounding: true }),
-    Stop: () => ({ ...snapshot, sounding: false }),
+    Stop: () => ({
+      ...snapshot,
+      sounding: false,
+      today: snapshot.today.map((bell) =>
+        bell.status === "ringing" ? { ...bell, status: "interrupted" as const } : bell,
+      ),
+    }),
     SetMuted: ({ muted }) => ({ ...snapshot, muted, next: nextOf({ ...snapshot, muted }) }),
     SetVolume: ({ volume }) => ({ ...snapshot, volume }),
   });

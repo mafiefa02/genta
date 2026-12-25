@@ -14,13 +14,22 @@ const Row = Schema.Struct({
   sound: Bell.fields.sound,
   /** Genta made this row, and the user has not typed its time. */
   suggested: Schema.Boolean,
+  /** What the user typed for the time when nobody can read it as one. */
+  mistyped: Schema.NullOr(Schema.String),
 });
 export type Row = typeof Row.Type;
+
+const Bells = Schema.Array(Bell);
 
 /** One list of bells, and the weekdays that it will replace. */
 export const Editing = Schema.Struct({
   /** The bells of a day while the list does not apply to it. */
   base: Week,
+  /**
+   * The live bells that the list grew out of. `null` when a saved draft does not tell, and then the
+   * bells of every day count as other ones.
+   */
+  origin: Schema.NullOr(Bells),
   days: Schema.Array(Weekday),
   rows: Schema.Array(Row),
   /** What `clear` removed, until the user goes on without it. */
@@ -29,7 +38,7 @@ export const Editing = Schema.Struct({
 });
 export type Editing = typeof Editing.Type;
 
-const sameBells = Schema.toEquivalence(Schema.Array(Bell));
+const sameBells = Schema.toEquivalence(Bells);
 export const sameWeek = Schema.toEquivalence(Week);
 
 const NAMELESS = "Bel";
@@ -43,22 +52,25 @@ export const parseTime = (typed: string): LocalTime | undefined => {
 };
 
 /** An untouched new row. It is not a bell yet. */
-export const isBlank = (row: Row) => row.suggested && row.name === "";
+export const isBlank = (row: Row) => row.suggested && row.name === "" && row.mistyped === null;
 
 const byTime = Order.mapInput(Order.String, (row: Row) => row.time ?? "24:00");
 const inOrder = (rows: ReadonlyArray<Row>) => Arr.sort(rows, byTime);
 
 const bellsOf = (rows: ReadonlyArray<Row>): ReadonlyArray<Bell> =>
   inOrder(rows).flatMap((row) =>
-    row.time === null || isBlank(row)
+    // The user replaced the guess of Genta with something else, so the guess is not the time.
+    row.time === null || isBlank(row) || (row.suggested && row.mistyped !== null)
       ? []
       : [{ time: row.time, name: row.name === "" ? NAMELESS : row.name, sound: row.sound }],
   );
 
-const edit = (base: Week, days: ReadonlyArray<Weekday>, bells: ReadonlyArray<Bell>): Editing => ({
-  base,
-  days,
-  rows: inOrder(bells.map((bell, id) => ({ ...bell, id, suggested: false }))),
+const edit = (
+  bells: ReadonlyArray<Bell>,
+  place: Pick<Editing, "base" | "origin" | "days">,
+): Editing => ({
+  ...place,
+  rows: inOrder(bells.map((bell, id) => ({ ...bell, id, suggested: false, mistyped: null }))),
   cleared: null,
   nextId: bells.length,
 });
@@ -68,7 +80,8 @@ export const start = (live: Week, day: Weekday): Editing => {
   const bells = live[day];
   const isEmpty = WEEKDAYS.every((each) => live[each].length === 0);
   const same = WEEKDAYS.filter((each) => sameBells(live[each], bells));
-  return edit(live, isEmpty ? [] : bells.length === 0 ? [day] : same, bells);
+  const days = isEmpty ? [] : bells.length === 0 ? [day] : same;
+  return edit(bells, { base: live, origin: bells, days });
 };
 
 export const changedDays = (live: Week, draft: Week) =>
@@ -79,7 +92,9 @@ export const resume = (live: Week, draft: Week): Editing => {
   const [first = "monday", ...others] = changedDays(live, draft);
   const days = [first, ...others.filter((day) => sameBells(draft[day], draft[first]))];
   const base = everyDay((day) => (days.includes(day) ? live[day] : draft[day]));
-  return edit(base, days, draft[first]);
+  const isCopy = WEEKDAYS.some((day) => !days.includes(day) && sameBells(live[day], draft[first]));
+  const isOneList = days.every((day) => sameBells(live[day], live[first]));
+  return edit(draft[first], { base, origin: isOneList && !isCopy ? live[first] : null, days });
 };
 
 /** The whole week with the list on its days, which is what Genta saves. */
@@ -90,9 +105,23 @@ export const weekOf = ({ base, days, rows }: Editing): Week => {
 
 export const hasBells = ({ rows }: Editing) => rows.some((row) => !isBlank(row));
 
-/** The first bell that cannot be saved. */
+/** The first bell without a time that Genta can read. It keeps the list from going live. */
 export const withoutTime = ({ rows }: Editing) =>
-  rows.find((row) => row.time === null && !isBlank(row));
+  rows.find((row) => row.mistyped !== null || (row.time === null && !isBlank(row)));
+
+/** Whether there is something to apply, or to correct first. */
+export const isChanged = (editing: Editing, live: Week) =>
+  withoutTime(editing) !== undefined || !sameWeek(weekOf(editing), live);
+
+/** The picked days whose bells the user loses, because the list is empty or grew out of others. */
+export const losses = (editing: Editing, live: Week) => {
+  const isEmpty = !hasBells(editing);
+  const { origin } = editing;
+  const days = editing.days.filter(
+    (day) => live[day].length > 0 && (isEmpty || origin === null || !sameBells(live[day], origin)),
+  );
+  return { isEmpty, days };
+};
 
 const change = (editing: Editing, id: number, fields: Partial<Row>): Editing => ({
   ...editing,
@@ -102,8 +131,18 @@ const change = (editing: Editing, id: number, fields: Partial<Row>): Editing => 
 export const setTime = (editing: Editing, id: number, typed: string): Editing => {
   const time = parseTime(typed);
   const row = editing.rows.find((each) => each.id === id);
-  if (time === undefined || row === undefined || row.time === time) return editing;
-  return change(editing, id, { time, suggested: false });
+  if (row === undefined) return editing;
+  if (time !== undefined) {
+    return change(editing, id, {
+      time,
+      suggested: row.suggested && row.time === time,
+      mistyped: null,
+    });
+  }
+  // A new bell may wait for its time. A bell that has one cannot lose it without a word.
+  return row.suggested && typed.trim() === ""
+    ? change(editing, id, { time: null, mistyped: null })
+    : change(editing, id, { mistyped: typed });
 };
 
 export const setName = (editing: Editing, id: number, typed: string) => {
@@ -129,7 +168,14 @@ export const add = (editing: Editing): { readonly editing: Editing; readonly id:
   const blank = editing.rows.find(isBlank);
   if (blank !== undefined) return { editing, id: blank.id };
   const id = editing.nextId;
-  const row = { id, time: guessTime(editing.rows), name: "", sound: null, suggested: true };
+  const row = {
+    id,
+    time: guessTime(editing.rows),
+    name: "",
+    sound: null,
+    suggested: true,
+    mistyped: null,
+  };
   return { editing: { ...editing, rows: [...editing.rows, row], nextId: id + 1 }, id };
 };
 

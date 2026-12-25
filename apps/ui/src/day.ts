@@ -45,18 +45,18 @@ const HAPPENED = {
 const statusOf = (
   { status, problem }: BellOfToday,
   isNext: boolean,
-  { muted, speaker }: Snapshot,
+  { muted, volume, speaker, health }: Snapshot,
 ): Status => {
   if (status === "rang" && problem !== null) {
     return { ...HAPPENED.rang, words: "Memakai suara bawaan" };
   }
   if (status !== "coming") return HAPPENED[status];
   if (problem !== null) return { tone: "bad", words: "Belum berbunyi" };
-  if (muted) return HAPPENED.muted;
-  if (!isNext) return { tone: "plain", words: null };
-  return speaker === "absent"
-    ? { tone: "bad", words: "Tidak akan berbunyi" }
-    : { tone: "now", words: "Berikutnya" };
+  if (muted || volume === 0) return HAPPENED.muted;
+  // `next` ignores both, and one marked bell would read as if only that one were in danger.
+  if (speaker === "absent") return { tone: "bad", words: "Tidak akan berbunyi" };
+  if (health._tag === "Failing") return { tone: "bad", words: "Mungkin tidak berbunyi" };
+  return isNext ? { tone: "now", words: "Berikutnya" } : { tone: "plain", words: null };
 };
 
 const row = AppDef.fragment((h, bell: Pick<BellOfToday, "time" | "name">, status: Status | null) =>
@@ -111,8 +111,8 @@ const draftBar = AppDef.fragment((h, days: ReadonlyArray<Weekday>, failure: AppM
 
 export const START = "Tambahkan bel, lalu pilih harinya.";
 
-export const startButton = AppDef.fragment((h, { minute }: Snapshot) =>
-  Button(h, "primary")
+export const startButton = AppDef.fragment((h, { minute }: Snapshot, size?: "big") =>
+  Button(h, "primary", size)
     .on("click", AppMessage.ClickedAdd({ day: weekday(minute) }))
     .children(Icon(h, "plus"), "Tambah bel"),
 );

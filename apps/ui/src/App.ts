@@ -152,13 +152,13 @@ export const App = AppDef.make({
           .children(
             h.h1.class("text-5xl").children("Belum ada bel"),
             h.p.class("mt-3 mb-7 callout font-normal").children(START),
-            startButton(h, snapshot).class("h-10 px-4.5 text-lg"),
+            startButton(h, snapshot, "big"),
           ),
         h.div
-          .class("flex items-center justify-between gap-5")
+          .class("flex items-end justify-between gap-5")
           .children(
             ringButton(h, snapshot),
-            h.div.class("w-52").children(volumeSlider(h, model.volume ?? snapshot.volume)),
+            h.div.class("w-52").children(volumeSlider(h, model.volume, snapshot)),
           ),
       );
   },
