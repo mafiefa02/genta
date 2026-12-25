@@ -35,7 +35,7 @@ On Windows, the `Windows` job in `.github/workflows/ci.yml` builds the installer
 node apps/desktop/scripts/smoke.ts --executable "$env:LOCALAPPDATA\Programs\genta\Genta.exe" --pictures "$env:RUNNER_TEMP\pictures"
 ```
 
-Do not run this command on a computer that someone uses. It turns the speakers off and on, moves the mouse, changes the time zone and the light or dark mode, puts Genta's icon on the taskbar, and removes and rewrites Genta's login entry. It restores the speakers, the time zone, and the mode, also after a failed check.
+Do not run this command on a computer that someone uses. It turns the speakers off and on, moves the mouse, changes the time zone and the light or dark mode of apps and of the taskbar, puts Genta's icon on the taskbar, and removes and rewrites Genta's login entry. It restores the speakers, the time zone, and the mode, also after a failed check.
 
 ## Doctor
 
@@ -57,6 +57,7 @@ Before you blame the app, check these:
 | A bell rings, a restart repeats nothing, a quit cuts a bell   | macOS, Windows | [ring-bells](features/ring-bells.md)         |
 | A bell without a speaker, and a change of the time zone       | Windows        | [ring-bells](features/ring-bells.md)         |
 | A lost speaker with the window closed: notifications and tray | Windows        | [warnings](features/warnings.md)             |
+| The tray icon when Genta works, is silent, or has a problem   | Windows        | [warnings](features/warnings.md)             |
 | The login entry, the tray checkbox, and Task Manager's switch | Windows        | [start-and-tray](features/start-and-tray.md) |
 | A damaged database                                            | Windows        | [start-and-tray](features/start-and-tray.md) |
 
@@ -89,7 +90,7 @@ Run it with `node <script>` from `apps/desktop`. `app.send` takes every command 
 
 - Keep the whole output. Each `ok:` line names one proven behavior, and the table at the end has the memory of each state. In CI the table is also in the job summary.
 - A bell needs two proofs: the speaker meter heard it in its minute, and the record says `rang`. Silence also needs two: the meter heard nothing, and the record says why.
-- `--pictures <folder>` saves the screen in each state, in light and dark. On Windows, a file that ends in `-window` shows the whole window with its title bar, `tray-menu` shows the open menu of the tray icon, `tray-menu-trouble` shows it without a speaker, and `notification-before` and `notification-after` show the notification list of Windows around a lost bell. CI uploads them as `genta-screen-pictures`. Look at them, because no check judges how the screen looks.
+- `--pictures <folder>` saves the screen in each state, in light and dark. On Windows, a file that ends in `-window` shows the whole window with its title bar, `tray-menu` shows the open menu of the tray icon, `tray-menu-trouble` shows it without a speaker, the names that start with `tray-tooltip` show the tooltip under the mouse, `tray-working`, `tray-silent`, and `tray-wrong` show the icon on the light and the dark taskbar, and `notification-before` and `notification-after` show the notification list of Windows around a lost bell. CI uploads them as `genta-screen-pictures`. Look at them, because no check judges how the screen looks.
 - The meter exists only on Windows. On macOS, report the record alone, and say that no sound was measured.
 - When you add a behavior, add its check to the harness, and make it fail once by breaking the code. A script of your own that imports one check, such as `checkVolumeZero`, shows that in about a minute.
 
