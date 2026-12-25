@@ -26,6 +26,7 @@ import {
 } from "./smokeApp.ts";
 import { checkBells, checkTimeZone } from "./smokeBells.ts";
 import { checkBridge, checkUpdatesStop } from "./smokeBridge.ts";
+import { checkCalendar } from "./smokeCalendar.ts";
 import {
   checkDisabledEntry,
   checkEntryStaysAway,
@@ -114,6 +115,7 @@ try {
   await launchAgain(first);
   await checkScreen(first, meter);
   await checkOwnSounds(first, meter);
+  await checkCalendar(first, meter);
 
   const { app: last, checkRecord } = await checkBells({
     app: first,

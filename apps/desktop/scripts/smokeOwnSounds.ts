@@ -69,7 +69,8 @@ const soundCommand = async (app: App, command: SoundCommand) => {
   if (reply._tag !== "Done") throw new Error(`${command._tag} ended as ${JSON.stringify(reply)}.`);
 };
 
-const shows = (app: App, what: string, holds: (snapshot: Snapshot) => boolean) =>
+/** Needs a page that listens. */
+export const shows = (app: App, what: string, holds: (snapshot: Snapshot) => boolean) =>
   waitFor(`the window to hear that ${what}`, async () => {
     const update = await lastUpdate(app);
     return update?._tag === "Snapshot" && holds(update.snapshot) ? true : undefined;

@@ -3,8 +3,8 @@ import * as Schema from "effect/Schema";
 import * as NodeTimersPromises from "node:timers/promises";
 
 import { minuteOf } from "../src/bells/localTime.ts";
-import { Reply, Update } from "../src/screen/bridge.ts";
-import { Command } from "../src/screen/contract.ts";
+import { CalendarReply, Reply, Update } from "../src/screen/bridge.ts";
+import { CalendarCommand, Command } from "../src/screen/contract.ts";
 import { openScreen } from "./screenPage.ts";
 import { type App, askPage, visiblePage, waitFor } from "./smokeApp.ts";
 
@@ -12,6 +12,8 @@ import { type App, askPage, visiblePage, waitFor } from "./smokeApp.ts";
 const SEVERAL_LOOKS_MS = 4000;
 
 const encodeCommand = Schema.encodeSync(Schema.fromJsonString(Command));
+const encodeCalendarCommand = Schema.encodeSync(Schema.fromJsonString(CalendarCommand));
+const decodeCalendarReply = Schema.decodeSync(Schema.fromJsonString(CalendarReply));
 const decodeReply = Schema.decodeSync(Schema.fromJsonString(Reply));
 const decodeUpdate = Schema.decodeSync(Schema.fromJsonString(Schema.NullOr(Update)));
 
@@ -21,6 +23,17 @@ export const commandFromPage = async (app: App, command: Command) => {
     await askPage(app, `window.genta.run(${encodeCommand(command)}).then(JSON.stringify)`),
   );
   if (reply._tag === "Failed") throw new Error(`${command._tag} failed: ${reply.reason}.`);
+};
+
+export const askAboutCalendar = async (app: App, command: CalendarCommand) =>
+  decodeCalendarReply(
+    await askPage(app, `window.genta.run(${encodeCalendarCommand(command)}).then(JSON.stringify)`),
+  );
+
+/** Sends a command about dates from the page, and fails when Genta did not do it. */
+export const calendarCommand = async (app: App, command: CalendarCommand) => {
+  const reply = await askAboutCalendar(app, command);
+  if (reply._tag !== "Done") throw new Error(`${command._tag} ended as ${JSON.stringify(reply)}.`);
 };
 
 /** Makes the page listen. The page remembers only the last update. */

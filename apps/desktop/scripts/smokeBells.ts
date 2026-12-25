@@ -1,8 +1,15 @@
 import * as DateTime from "effect/DateTime";
 import * as NodeTimersPromises from "node:timers/promises";
 
-import { addMinutes, dateOf, type LocalMinute, minuteOf, timeOf } from "../src/bells/localTime.ts";
-import { everyDay } from "../src/bells/schedule.ts";
+import {
+  addDays,
+  addMinutes,
+  dateOf,
+  type LocalMinute,
+  minuteOf,
+  timeOf,
+} from "../src/bells/localTime.ts";
+import { CalendarRowId, everyDay } from "../src/bells/schedule.ts";
 import {
   type App,
   hasNoWindow,
@@ -13,7 +20,7 @@ import {
   startApp,
   waitFor,
 } from "./smokeApp.ts";
-import { commandFromPage, lastUpdate, subscribePage } from "./smokeBridge.ts";
+import { calendarCommand, commandFromPage, lastUpdate, subscribePage } from "./smokeBridge.ts";
 import { SPEAKER_LAG_MS, withoutSpeakers } from "./smokeSounds.ts";
 import { expectCalmTray } from "./smokeTray.ts";
 import { checkCalmAgain, checkWarnings } from "./smokeWarnings.ts";
@@ -58,6 +65,9 @@ export const ringBecomes = async (app: App, minute: LocalMinute, status: string)
   }
 };
 
+const USUAL_NAME = "Bel biasa";
+
+/** The bells belong to today alone, and a usual bell in the first minute has to give way to them. */
 const publishBells = async (app: App, hasMeter: boolean) => {
   const left = MINUTE_MS - (Date.now() % MINUTE_MS);
   if (left < HEAD_START_MS) await NodeTimersPromises.setTimeout(left + 100);
@@ -78,7 +88,17 @@ const publishBells = async (app: App, hasMeter: boolean) => {
     name: `Bel ${minute}`,
     sound: null,
   }));
-  await commandFromPage(app, { _tag: "SaveDraft", week: everyDay(() => today) });
+  const usual = { time: timeOf(bells[0].minute), name: USUAL_NAME, sound: null };
+  await commandFromPage(app, { _tag: "SaveDraft", week: everyDay(() => [usual]) });
+  const row = {
+    id: CalendarRowId.make("today"),
+    name: "Jam lain",
+    from: dateOf(now),
+    // The run may go past midnight.
+    to: addDays(dateOf(now), 1),
+    bells: everyDay(() => today),
+  };
+  await calendarCommand(app, { _tag: "SaveCalendar", calendar: { rows: [row], later: null } });
   await commandFromPage(app, { _tag: "Publish" });
   return bells;
 };
@@ -129,6 +149,11 @@ export const checkBells = async (options: Options) => {
   const delay = heard === undefined ? "" : ` (first sound ${heard - rang.start} ms into it)`;
   await expectRing(app, { minute: rang.minute, status: "rang", problem: null });
   console.log(`ok: a bell that the window publishes rings in its minute${delay}`);
+  const { rings } = await app.report(dateOf(rang.minute));
+  if (rings.some(({ name }) => name === USUAL_NAME)) {
+    throw new Error("The usual bell got into the record of a date with other bells.");
+  }
+  console.log("ok: a date with bells of its own rings them, and not the usual bell of that minute");
   await waitFor("the window to hear that the bell rang", async () => {
     const update = await lastUpdate(app);
     if (update?._tag !== "Snapshot") return undefined;

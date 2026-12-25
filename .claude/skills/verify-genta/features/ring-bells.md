@@ -1,6 +1,6 @@
 # Ring bells
 
-Genta rings each bell of the live week in its minute, once, and records what happened. The rules are in [docs/bell-engine.md](../../../../docs/bell-engine.md).
+Genta rings each bell of the live plan in its minute, once, and records what happened. The rules are in [docs/bell-engine.md](../../../../docs/bell-engine.md).
 
 ## Sub-features
 
@@ -19,7 +19,7 @@ Leave Genta running until the time of a bell. [Use the screen](use-the-screen.md
 
 Preconditions: Genta runs with an open window, and on Windows a speaker is on.
 
-- **Publish.** `checkBells` in `smokeBells.ts` sends `SaveDraft` and `Publish` from the page, with one bell in each of the next three minutes. On Windows, two more follow after five and eight minutes, for the [warnings](warnings.md). Both answers are `Done`.
+- **Publish.** `checkBells` in `smokeBells.ts` sends `SaveDraft`, `SaveCalendar`, and `Publish` from the page. The bells are a [row of the calendar](calendar.md) for today, with one bell in each of the next three minutes. A usual bell shares the first minute and must stay silent. On Windows, two more follow after five and eight minutes, for the [warnings](warnings.md). All answers are `Done`.
 - **Ring.** Wait for the first minute. The first sound comes after the minute starts, and `report` shows one ring with `rang`. The page then gets an update in which the bell has the status `rang`.
 - **Restart.** Click **Keluar** in the tray and start Genta in the same minute. The meter stays silent until the next bell, and the record still has one ring.
 - **Cut.** Click **Keluar** two seconds into the second bell. After the start, its ring is `interrupted`, and the meter stays silent.
