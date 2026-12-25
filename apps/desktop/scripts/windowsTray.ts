@@ -30,6 +30,7 @@ public static class Tray {
   [DllImport("user32.dll")] static extern uint GetWindowThreadProcessId(IntPtr window, out uint pid);
   [DllImport("shell32.dll")] static extern int Shell_NotifyIconGetRect(ref IconId icon, out Rect rect);
   [DllImport("user32.dll")] static extern bool SetCursorPos(int x, int y);
+  [DllImport("user32.dll")] static extern bool IsWindowVisible(IntPtr window);
   [DllImport("user32.dll")] static extern bool GetCursorPos(out Point point);
   [DllImport("user32.dll")] static extern int GetSystemMetrics(int index);
   [DllImport("user32.dll")] static extern void mouse_event(uint flags, int x, int y, uint data, UIntPtr extra);
@@ -89,6 +90,13 @@ public static class Tray {
       Thread.Sleep(15);
     }
   }
+  public static List<IntPtr> Popups() {
+    var open = new List<IntPtr>();
+    var window = IntPtr.Zero;
+    while ((window = FindWindowEx(IntPtr.Zero, window, "Xaml_WindowedPopupClass", null)) != IntPtr.Zero)
+      if (IsWindowVisible(window)) open.Add(window);
+    return open;
+  }
   public static void Leave() {
     Glide(200, 200);
     Thread.Sleep(1000);
@@ -130,15 +138,16 @@ export const leaveTray = () => powershell(`${TRAY}[Tray]::Leave()`);
 export const tooltipOnHover = (pid: number) =>
   powershell(`${TRAY}
 Add-Type -AssemblyName UIAutomationClient, UIAutomationTypes
-$element = [System.Windows.Automation.AutomationElement]
-$popup = New-Object System.Windows.Automation.PropertyCondition($element::ClassNameProperty, 'Xaml_WindowedPopupClass')
-$tooltip = New-Object System.Windows.Automation.PropertyCondition($element::ClassNameProperty, 'ToolTip')
+$everything = [System.Windows.Automation.Condition]::TrueCondition
 [Tray]::Hover(${pid})
 $deadline = (Get-Date).AddSeconds(4)
 do {
   Start-Sleep -Milliseconds 200
-  $open = @($element::RootElement.FindAll('Children', $popup) | ForEach-Object { $_.FindAll('Descendants', $tooltip) } | ForEach-Object { $_.Current.Name })
+  # The desktop does not list this popup among its children, so its window leads to it.
+  $parts = @([Tray]::Popups() | ForEach-Object { [System.Windows.Automation.AutomationElement]::FromHandle($_).FindAll('Subtree', $everything) } | ForEach-Object { $_.Current })
+  $open = @($parts | Where-Object ClassName -eq 'ToolTip')
 } until ($open.Count -gt 0 -or (Get-Date) -gt $deadline)
-$open -join ' / '`)
+if ($open.Count -gt 0) { $open.Name -join ' / ' }
+else { "none, only: $(($parts | ForEach-Object { $_.ClassName + ' ' + $_.Name }) -join ', ')" }`)
     .replaceAll(/\s+/g, " ")
     .trim();
