@@ -5,6 +5,7 @@ import * as NodeTimersPromises from "node:timers/promises";
 import { addMinutes, dateOf, type LocalMinute, timeOf, weekdayOf } from "../src/bells/localTime.ts";
 import type { Snapshot } from "../src/screen/contract.ts";
 import { PAGE_BACKGROUND } from "../src/pageBackground.ts";
+import { MUTED_TODAY, VOLUME_ZERO } from "../src/screen/problems.ts";
 import { openScreen, type ScreenPage } from "./screenPage.ts";
 import {
   type App,
@@ -19,6 +20,7 @@ import {
 import { expectRing, MINUTE_MS, ringBecomes } from "./smokeBells.ts";
 import { lastUpdate, subscribePage } from "./smokeBridge.ts";
 import { BELL_MS, SPEAKER_LAG_MS } from "./smokeSounds.ts";
+import { checkTrayIcon, expectCalmTray, expectTray } from "./smokeTray.ts";
 import { saveWindowPicture, switchTheme, type Theme } from "./windowsLook.ts";
 import type { SpeakerMeter } from "./windowsSpeaker.ts";
 
@@ -246,7 +248,7 @@ export const checkVolumeZero = async (
   await screen.drag(VOLUME, "lowest");
   await shownSnapshot(app, "the volume is 0", ({ volume }) => volume === 0);
   if (Date.now() >= silent.start) throw new Error("The volume reached 0 too late.");
-  await screen.find("heading", "Volume 0, bel senyap");
+  await screen.find("heading", VOLUME_ZERO);
   if (!(await screen.isOff("button", "Bunyikan bel"))) {
     throw new Error("Bunyikan bel can be clicked at volume 0.");
   }
@@ -256,6 +258,7 @@ export const checkVolumeZero = async (
   await expectRing(app, { minute: silent.minute, status: "muted", problem: null });
   await shownSnapshot(app, "volume 0 silenced a bell", (now) => statusOf(now, silent) === "muted");
   await rowSays(screen, silent, "Senyap");
+  await expectTray(app, `Genta\n${VOLUME_ZERO}`, "Buka Genta");
   await showBothThemes(app, screen, "volume-0");
 };
 
@@ -328,6 +331,8 @@ export const checkScreen = async (app: App, meter: SpeakerMeter | undefined) => 
   if (Date.now() >= muted.start) throw new Error("The mute came too late.");
   await sleepUntil(muted.start);
   await mutedBecomes("muted");
+  await expectTray(app, `Genta\n${MUTED_TODAY}`, "Buka Genta");
+  await checkTrayIcon(app, "silent");
   await sleepUntil(muted.start + 40_000);
   await screen.click("button", "Batalkan senyap");
   await screen.find("button", "Senyapkan hari ini");
@@ -367,6 +372,8 @@ export const checkScreen = async (app: App, meter: SpeakerMeter | undefined) => 
   }
   await rowSays(screen, silent, "Senyap");
   await rowSays(screen, kept, "Berikutnya");
+  await expectCalmTray(app);
+  console.log("ok: the tray says that the day is muted or the volume is 0, until neither is true");
   const keptBecomes = await watchRow(app, screen, kept);
   await sleepUntil(kept.start);
   await ringBecomes(app, kept.minute, "rang");

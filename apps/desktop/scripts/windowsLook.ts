@@ -4,20 +4,32 @@ const PERSONALIZE = String.raw`HKCU:\Software\Microsoft\Windows\CurrentVersion\T
 
 export type Theme = "light" | "dark";
 
-/** Does what **Choose your mode** in Windows' settings does. Gives the way back. */
-export const switchTheme = (theme: Theme) => {
+// Explorer reads the setting only when it is told about it.
+const TELL_WINDOWS = `
+Add-Type -Name Settings -Namespace Genta -MemberDefinition '[DllImport("user32.dll", CharSet = CharSet.Unicode)] public static extern IntPtr SendMessageTimeout(IntPtr window, uint message, UIntPtr which, string area, uint flags, uint timeout, out UIntPtr result);'
+$result = [UIntPtr]::Zero
+$null = [Genta.Settings]::SendMessageTimeout([IntPtr]0xffff, 0x001a, [UIntPtr]::Zero, 'ImmersiveColorSet', 2, 5000, [ref]$result)`;
+
+const switchSetting = (name: string, theme: Theme) => {
   const before = powershell(
-    `(Get-ItemProperty -Path '${PERSONALIZE}' -ErrorAction SilentlyContinue).AppsUseLightTheme`,
+    `(Get-ItemProperty -Path '${PERSONALIZE}' -ErrorAction SilentlyContinue).${name}`,
   ).trim();
   const set = (value: string) =>
     powershell(`
 $ErrorActionPreference = 'Stop'
 if (-not (Test-Path '${PERSONALIZE}')) { New-Item -Path '${PERSONALIZE}' -Force | Out-Null }
-Set-ItemProperty -Path '${PERSONALIZE}' -Name AppsUseLightTheme -Type DWord -Value ${value}`);
+Set-ItemProperty -Path '${PERSONALIZE}' -Name ${name} -Type DWord -Value ${value}
+${TELL_WINDOWS}`);
   set(theme === "light" ? "1" : "0");
   // Windows is light when the value is missing.
   return () => set(before === "" ? "1" : before);
 };
+
+/** Does what **Choose your default app mode** in Windows' settings does. Gives the way back. */
+export const switchTheme = (theme: Theme) => switchSetting("AppsUseLightTheme", theme);
+
+/** Does what **Choose your default Windows mode** does, which colors the taskbar. */
+export const switchTaskbar = (theme: Theme) => switchSetting("SystemUsesLightTheme", theme);
 
 /** Takes a picture of everything on the main screen, with its taskbar and open menus. */
 export const saveScreenPicture = (file: string) =>

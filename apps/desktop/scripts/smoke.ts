@@ -34,6 +34,7 @@ import {
 } from "./smokeLogin.ts";
 import { checkFirstRun, checkScreen, checkSpeakerGone } from "./smokeScreen.ts";
 import { checkSounds } from "./smokeSounds.ts";
+import { hoverFailures } from "./smokeTray.ts";
 import { forgetLoginEntry } from "./windowsLogin.ts";
 import { startSpeakerMeter } from "./windowsSpeaker.ts";
 
@@ -136,6 +137,7 @@ try {
 
   if (isWindows) await checkBrokenDatabase();
   report([open, tray, ...sounds, showing, shown, quiet]);
+  if (hoverFailures.length > 0) throw new AggregateError(hoverFailures, "The hover failed.");
 } finally {
   meter?.stop();
   await endEverything();

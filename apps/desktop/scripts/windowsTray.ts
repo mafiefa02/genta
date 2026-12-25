@@ -15,23 +15,25 @@ $icons | ForEach-Object { Set-ItemProperty -Path $_.PSPath -Name IsPromoted -Typ
 
 const TRAY = `
 $ErrorActionPreference = 'Stop'
-Add-Type -TypeDefinition @'
+Add-Type -AssemblyName System.Drawing
+Add-Type -ReferencedAssemblies System.Drawing -TypeDefinition @'
 using System;
+using System.Collections.Generic;
+using System.Drawing;
 using System.Runtime.InteropServices;
 using System.Text;
 using System.Threading;
 public static class Tray {
-  public struct Icon { public int Size; public IntPtr Window; public uint Id; public Guid Guid; }
+  public struct IconId { public int Size; public IntPtr Window; public uint Id; public Guid Guid; }
   public struct Rect { public int Left, Top, Right, Bottom; }
-  public struct Point { public int X, Y; }
   [DllImport("user32.dll", CharSet = CharSet.Unicode)] static extern IntPtr FindWindowEx(IntPtr parent, IntPtr after, string name, string title);
   [DllImport("user32.dll")] static extern uint GetWindowThreadProcessId(IntPtr window, out uint pid);
-  [DllImport("shell32.dll")] static extern int Shell_NotifyIconGetRect(ref Icon icon, out Rect rect);
+  [DllImport("shell32.dll")] static extern int Shell_NotifyIconGetRect(ref IconId icon, out Rect rect);
   [DllImport("user32.dll")] static extern bool SetCursorPos(int x, int y);
   [DllImport("user32.dll")] static extern void mouse_event(uint flags, int x, int y, uint data, UIntPtr extra);
   [DllImport("user32.dll")] static extern IntPtr WindowFromPoint(Point point);
   [DllImport("user32.dll", CharSet = CharSet.Unicode)] static extern int GetClassName(IntPtr window, StringBuilder name, int size);
-  static Point MoveTo(uint pid) {
+  static Rect Find(uint pid) {
     var window = IntPtr.Zero;
     uint owner = 0;
     while (owner != pid) {
@@ -40,9 +42,13 @@ public static class Tray {
       GetWindowThreadProcessId(window, out owner);
     }
     // Electron's notify_icon_host.cc gives 3 to the first icon. Windows refuses a wrong number.
-    var icon = new Icon { Size = Marshal.SizeOf(typeof(Icon)), Window = window, Id = 3 };
+    var icon = new IconId { Size = Marshal.SizeOf(typeof(IconId)), Window = window, Id = 3 };
     Rect rect;
     Marshal.ThrowExceptionForHR(Shell_NotifyIconGetRect(ref icon, out rect));
+    return rect;
+  }
+  static Point MoveTo(uint pid) {
+    var rect = Find(pid);
     var at = new Point { X = (rect.Left + rect.Right) / 2, Y = (rect.Top + rect.Bottom) / 2 };
     if (!SetCursorPos(at.X, at.Y)) throw new Exception("Windows did not move the mouse.");
     return at;
@@ -56,15 +62,34 @@ public static class Tray {
     mouse_event(0x0010, 0, 0, 0, UIntPtr.Zero);
     return at.X + ", " + at.Y + " on " + name;
   }
+  public static string Colors(uint pid) {
+    var rect = Find(pid);
+    using (var picture = new Bitmap(rect.Right - rect.Left, rect.Bottom - rect.Top)) {
+      using (var graphics = Graphics.FromImage(picture)) graphics.CopyFromScreen(rect.Left, rect.Top, 0, 0, picture.Size);
+      var counts = new Dictionary<string, int>();
+      for (var x = 0; x < picture.Width; x++) for (var y = 0; y < picture.Height; y++) {
+        var color = picture.GetPixel(x, y).Name.Substring(2);
+        counts[color] = counts.ContainsKey(color) ? counts[color] + 1 : 1;
+      }
+      var lines = new List<string>();
+      foreach (var each in counts) lines.Add(each.Key + " " + each.Value);
+      return string.Join(",", lines);
+    }
+  }
   public static void Leave() {
     if (!SetCursorPos(200, 200)) throw new Exception("Windows did not move the mouse.");
     Thread.Sleep(1000);
   }
   public static void Hover(uint pid) {
-    MoveTo(pid);
+    var rect = Find(pid);
+    int x = (rect.Left + rect.Right) / 2, y = (rect.Top + rect.Bottom) / 2;
     // A jump of the pointer is no movement to every program, and this is.
-    mouse_event(0x0001, 1, 0, 0, UIntPtr.Zero);
-    Thread.Sleep(1500);
+    for (var step = 20; step >= 0; step--) {
+      SetCursorPos(x - 5 * step, y - 10 * step);
+      mouse_event(0x0001, 0, 0, 0, UIntPtr.Zero);
+      Thread.Sleep(15);
+    }
+    Thread.Sleep(1200);
   }
 }
 '@
@@ -76,6 +101,18 @@ public static class Tray {
  */
 export const rightClickTray = (pid: number) =>
   powershell(`${TRAY}[Tray]::RightClick(${pid})`).trim();
+
+/** The colors at the tray icon on the taskbar, each with its number of pixels. */
+export const colorsOfTray = (pid: number) =>
+  new Map(
+    powershell(`${TRAY}[Tray]::Colors(${pid})`)
+      .trim()
+      .split(",")
+      .map((each) => {
+        const [color = "", count] = each.split(" ");
+        return [color, Number(count)];
+      }),
+  );
 
 export const leaveTray = () => powershell(`${TRAY}[Tray]::Leave()`);
 

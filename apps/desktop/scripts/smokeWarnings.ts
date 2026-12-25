@@ -11,15 +11,12 @@ import {
   waitFor,
 } from "./smokeApp.ts";
 import { openMenu } from "./smokeLogin.ts";
-import { saveScreenPicture } from "./windowsLook.ts";
+import { checkTrayIcon, expectCalmTray, expectOnHover, expectTray } from "./smokeTray.ts";
 import {
-  namesInTaskbar,
   notificationsInWindows,
-  openTooltips,
   saveNotificationsPicture,
   senderOfNotifications,
 } from "./windowsNotifications.ts";
-import { hoverTray, leaveTray } from "./windowsTray.ts";
 
 type DueBell = { readonly minute: LocalMinute; readonly start: number };
 
@@ -50,21 +47,6 @@ const expectNotification = async (app: App, { title, body }: ReturnType<typeof l
   }
 };
 
-const expectTray = async (app: App, tooltip: string, topLine: string) => {
-  let seen = "nothing";
-  try {
-    await waitFor(`the tray to say "${tooltip}"`, async () => {
-      const tray = await app.tray();
-      seen = JSON.stringify(tray);
-      return tray.tooltip === tooltip && tray.items[0]?.label === topLine ? true : undefined;
-    });
-  } catch (cause) {
-    throw new Error(`The tray does not say "${tooltip}". It has ${seen}.`, { cause });
-  }
-};
-
-export const expectCalmTray = (app: App) => expectTray(app, "Genta", "Buka Genta");
-
 /** Windows also has these in its own list, and no others. */
 const expectInWindows = (expected: ReadonlyArray<ReturnType<typeof lost>>) =>
   waitFor(`Windows to list ${expected.length} notifications of Genta`, async () => {
@@ -73,33 +55,6 @@ const expectInWindows = (expected: ReadonlyArray<ReturnType<typeof lost>>) =>
     if (listed.join("\n") === wanted.join("\n")) return true;
     throw new Error(`Windows lists "${listed.join('", "')}".`);
   });
-
-const ofGenta = (names: ReadonlyArray<string>) =>
-  names.filter((name) => name.startsWith("Genta")).join(" / ");
-
-/**
- * Reads what the taskbar says about the icon while the mouse is on it. Needs an icon that is not
- * behind the arrow of the taskbar. The feature file `warnings.md` has an open problem with it.
- */
-const expectOnHover = async (app: App, tooltip: string, picture: string) => {
-  const wanted = tooltip.replace("\n", " ");
-  leaveTray();
-  console.log(`info: before the mouse is there, the taskbar says "${ofGenta(namesInTaskbar())}"`);
-  await waitFor(`the taskbar to say "${tooltip}" to the mouse`, async () => {
-    leaveTray();
-    hoverTray(app.pid);
-    savePicture(picture, saveScreenPicture);
-    const open = openTooltips();
-    const names = namesInTaskbar();
-    const seen = `the tooltip "${ofGenta(open)}" and the name "${ofGenta(names)}"`;
-    // An open tooltip is what a person sees, so its text counts and not the name.
-    const says = ofGenta(open) === "" ? names : open;
-    if (!says.includes(wanted)) throw new Error(`The tray icon has ${seen}.`);
-    console.log(`info: under the mouse, the tray icon has ${seen}`);
-    return true;
-  });
-  leaveTray();
-};
 
 type Bells = {
   /** Has no speaker, and lost it too late for a warning a minute ahead. */
@@ -125,6 +80,7 @@ export const checkWarnings = async (app: App, { missed, risky }: Bells) => {
   await openMenu(app, "tray-menu-trouble");
   await expectOnHover(app, tooltip, "tray-tooltip-trouble");
   savePicture("notification-before", saveNotificationsPicture);
+  await checkTrayIcon(app, "wrong");
   await hasNoWindow(app);
   console.log(
     "ok: without a window, a notification and the tray say a minute ahead that a bell has no speaker",
@@ -157,6 +113,7 @@ export const checkCalmAgain = async (app: App, { risky }: Bells, next: DueBell) 
   if (Date.now() >= next.start) throw new Error("The speaker came back too late.");
   await sleepUntil(next.start);
   await expectCalmTray(app);
+  await checkTrayIcon(app, "working");
   await expectOnHover(app, "Genta", "tray-tooltip");
   console.log("ok: the tray is normal again when the next bell rings");
 };
