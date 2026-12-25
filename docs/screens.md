@@ -3,16 +3,26 @@
 The screen of Genta shows what the main process knows, and asks it to do things. All of that goes through one service, `Screen`, in `apps/desktop/src/screen`. This page is the reference for whoever connects the service to a window or draws the screen. [bell-engine.md](bell-engine.md) explains how the engine behind it works.
 
 - [contract.ts](../apps/desktop/src/screen/contract.ts) holds the schemas of everything that crosses to the window. It imports no Node, no Electron, and no database, so the page can import it too.
+- [bridge.ts](../apps/desktop/src/screen/bridge.ts) holds `Bridge`, the type of `window.genta`, and the schemas `Update` and `Reply`. The page can import it too.
 - [screen.ts](../apps/desktop/src/screen/screen.ts) is the service. `layerEngine` builds it, so the `engine` in `main.ts` already holds it.
 
-No window uses the service yet.
+## How the window is connected
+
+The page reaches the main process only through `window.genta`. [preload.ts](../apps/desktop/src/screen/preload.ts) puts it there, and it passes plain JSON through without a look.
+
+- `subscribe(listener)` opens a channel of its own to the main process. The main process takes a snapshot at once, and then about once a second. It sends an `Update` when the snapshot differs from the last one that it sent, and after every command, also when nothing changed. A snapshot that fails becomes `Unreadable`.
+- `run(command)` decodes the command, runs it, and answers with a `Reply`. The promise rejects when the command has a wrong shape, and Genta then does nothing. The `Reply` and the `Update` of a command travel apart, so either can come first.
+
+The updates stop when the subscriber stops, when the page goes away, and when the window closes. A command that has begun still ends after the window closes, so a user can save and close at once.
+
+[windowLink.ts](../apps/desktop/src/screen/windowLink.ts) decides what to send and when, and knows no Electron. [connectWindow.ts](../apps/desktop/src/screen/connectWindow.ts) ties it to the window, and accepts messages only from the main frame. Genta's own page is the only one that this frame can load.
 
 ## The service
 
 - `snapshot` gives everything that the screen shows. It is cheap and never writes to the database, so call it about once a second while a window is open. Do not call it without a window. It also makes Genta look for the speaker, and each look opens a hidden window for a moment.
 - `run(command)` does one thing. It ends when the next snapshot shows the change, so take a new snapshot after it.
 
-Encode a snapshot with `Snapshot` before you send it, and decode it with `Snapshot` in the page. Its encoded form is plain JSON. Decode every command with `Command` in the main process, because a page is outside data.
+Every value crosses in its encoded form, which is plain JSON. The page encodes a command with `Command`, and decodes what it receives with `Update` and `Reply`. The main process decodes every command, because a page is outside data.
 
 `snapshot` fails when the database cannot be read. The engine then has the same trouble, and `BellEngine.health` says since when and why.
 
