@@ -7,7 +7,7 @@ import * as SqlClient from "effect/sql/SqlClient";
 
 import { BellEngine } from "../bells/bellEngine.ts";
 import { timeOf } from "../bells/localTime.ts";
-import { type RecordError, RingRecord } from "../bells/ringRecord.ts";
+import { type Day, type RecordError, RingRecord } from "../bells/ringRecord.ts";
 import { ScheduleId } from "../bells/schedule.ts";
 import { Schedules } from "../bells/schedules.ts";
 import { type PlayerError, PROBLEMS } from "../bells/soundPlayer.ts";
@@ -23,6 +23,14 @@ const explain = (error: PlayerError | RecordError) =>
         : PROBLEMS[error._tag],
     cause: error,
   });
+
+/** A ring of the record as a bell of today. */
+export const bellOf = ({ minute, name, status, problem }: Day["rings"][number]) => ({
+  time: timeOf(minute),
+  name,
+  status: status === "waiting" ? ("coming" as const) : status,
+  problem,
+});
 
 /** What the screen shows, and what it can ask Genta to do. It knows no window. */
 export class Screen extends Context.Service<
@@ -58,12 +66,7 @@ export class Screen extends Context.Service<
       const snapshot = Effect.gen(function* () {
         const { minute, today, next, liveWeek, draft, muted, volume } = yield* readSaved;
         const bells = [
-          ...today.rings.map(({ minute: due, name, status, problem }) => ({
-            time: timeOf(due),
-            name,
-            status: status === "waiting" ? ("coming" as const) : status,
-            problem,
-          })),
+          ...today.rings.map(bellOf),
           ...today.coming.map(({ minute: due, name }) => ({
             time: timeOf(due),
             name,
