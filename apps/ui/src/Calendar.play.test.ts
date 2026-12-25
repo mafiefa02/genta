@@ -252,14 +252,12 @@ layer(Host, { buildPerTest: true })("Calendar", (it) => {
       }),
     );
 
-    it.effect("promises no bell at volume 0, and says what brings it back", () =>
+    it.effect("promises a bell at volume 0 only if somebody raises it, and none for today", () =>
       Effect.gen(function* () {
         const play = yield* open(STATES.dayOffVolume());
         yield* play.expect(heading).toHaveText("Hari ini libur");
-        yield* play
-          .expect(now)
-          .toHaveText(/Volume 0, bel senyap. Naikkan volume agar bel berbunyi\./);
-        yield* play.expect(now).toHaveText(/^(?!.*Berbunyi lagi)/);
+        yield* play.expect(now).toHaveText(/Berbunyi lagi Kamis, 07.15, jika volume dinaikkan\./);
+        yield* play.expect(now).toHaveText(/^(?!.*Naikkan volume)/);
       }),
     );
 

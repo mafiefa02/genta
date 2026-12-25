@@ -94,14 +94,14 @@ const aboutDayOff = (snapshot: Snapshot, { name, to }: { name: string; to: Local
   const which = isNamedByGenta(name)
     ? last && `S${last.slice(1)}.`
     : `${name}${last === null ? "" : `, ${last}`}.`;
+  // At volume 0, the next bell would be silent too.
+  const condition = volume === 0 ? ", jika volume dinaikkan" : "";
   const later = next
-    ? `Berbunyi lagi ${dayAndTime(minute, next.minute).replace(/(?<=\d) /g, "\u00a0")}.`
+    ? `Berbunyi lagi ${dayAndTime(minute, next.minute).replace(/(?<=\d) /g, "\u00a0")}${condition}.`
     : hasNoBells(liveOf(snapshot))
       ? "Belum ada bel."
       : NONE_AHEAD;
-  // The next bell would be silent too.
-  const after = volume === 0 ? `${VOLUME_ZERO}. ${RAISE}` : later;
-  return [which, after, muted ? MUTED_TOO : null].filter((each) => each !== null).join("\n");
+  return [which, later, muted ? MUTED_TOO : null].filter((each) => each !== null).join("\n");
 };
 
 /**
