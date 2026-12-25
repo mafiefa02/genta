@@ -25,7 +25,7 @@ Preconditions: an open window, and no live bells. `checkCalendar` in `smokeCalen
 - **End.** Click **Akhiri libur sekarang**. The bar says that the days after today ended too. The heading becomes the time of the second bell. It rings: the meter hears it in its minute, and the record says `rang`. The first minute still has no ring.
 - **Undo.** Click **Urungkan**. The heading is **Hari ini libur** again. Today stays a day off for the next check.
 
-`other-bells` has no minute of its own. `typeBellsOfToday` opens **Tanpa bel** on that row, finds the copy of the usual bell, and types the bells of [Ring bells](ring-bells.md) in its place. Every check there demands exactly one ring per minute, and the ring of the first minute has the name of the typed bell.
+`other-bells` has no minute of its own. `typeBellsOfToday` opens **Tanpa bel** on that row, finds the copy of the usual bell, checks that **Berlakukan** is off because nobody has taken that copy yet, and types the bells of [Ring bells](ring-bells.md) in its place. Every check there demands exactly one ring per minute, and the ring of the first minute has the name of the typed bell.
 
 The pictures are `calendar-list`, `day-off`, `day-off-ended`, and `other-bells`.
 

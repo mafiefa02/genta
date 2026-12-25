@@ -175,6 +175,10 @@ export const typeBellsOfToday = async (app: App, bells: ReadonlyArray<TypedBell>
   await screen.click("button", `Tanpa bel: ${NAME}`);
   // The bells start as a copy of the usual ones.
   await screen.find("button", `Hapus Bel biasa ${shownTime(first.minute)}`);
+  if (!(await screen.isOff("button", "Berlakukan"))) {
+    throw new Error("A look at the bells of a day off is one click away from ringing them.");
+  }
+  await says(screen, `“${NAME}” masih libur.`);
   await screen.click("button", "Hapus semua");
   for (const bell of bells) {
     // oxlint-disable-next-line eslint/no-await-in-loop -- a person types one bell at a time
