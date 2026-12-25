@@ -32,7 +32,7 @@ Preconditions: a new profile for `checkFirstRun`, and no bells for `checkScreen`
 - **Turn the volume down.** Drag **Volume** to its lowest end before the fourth bell. The day is not muted any more, so only the volume can silence the bell. The heading is **Volume 0, bel senyap**. The record says `muted`, and the meter hears nothing for the first 40 seconds of the minute.
 - **Leave an edit.** Click **Ubah**, remove the fifth bell, close the window, and open it again. **Lanjutkan** and **Buang** are there.
 - **Turn the volume up.** Drag **Volume** to its highest end. The fourth bell still says **Senyap**. The fifth bell rings, although the waiting edit removes it, and it is the first sound since the mute.
-- **Lose the speaker.** `checkSpeakerGone` opens the window in the minute of the bell that has no speaker. The alert names the speaker, and the panel loses its red after the speaker returns.
+- **Lose the speaker.** `checkSpeakerGone` looks at the window that a click on a [notification](warnings.md) opened, after the bells without a speaker. The alert names the speaker, and the panel loses its red after the speaker returns.
 
 ## Gotchas
 

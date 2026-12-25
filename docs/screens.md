@@ -4,6 +4,7 @@ The screen of Genta shows what the main process knows, and asks it to do things.
 
 - [contract.ts](../apps/desktop/src/screen/contract.ts) holds the schemas of everything that crosses to the window. It imports no Node, no Electron, and no database, so the page can import it too.
 - [bridge.ts](../apps/desktop/src/screen/bridge.ts) holds `Bridge`, the type of `window.genta`, and the schemas `Update` and `Reply`. The page can import it too.
+- [problems.ts](../apps/desktop/src/screen/problems.ts) holds the sentences about what is wrong. The tray and the [notifications](warnings.md) use them too, so change them there.
 - [screen.ts](../apps/desktop/src/screen/screen.ts) is the service. `layerEngine` builds it, so the `engine` in `main.ts` already holds it.
 
 ## How the window is connected

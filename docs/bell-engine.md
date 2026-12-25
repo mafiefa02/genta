@@ -130,6 +130,7 @@ It takes its turn like a minute with bells does. One permit covers both, so two 
 - For today, the bells still to come, worked out from the live week. These are the bells after the saved position, so a bell that the engine could not record yet stays in this list. A minute that already rang is left out.
 - `overview`: the same rings and bells for today, the next bell, the live week, the mute, and the volume, at one reading of the clock. It never writes.
 - `health`: working, or failing since when and why. It does not remember a failure that is over. A screen that wants to show one needs the last failure to be stored first.
+- `reachedBefore`: the position at the start, before the first look moved it. A reader can tell the rings of the last run from new ones.
 
 ## Limits
 
@@ -163,5 +164,7 @@ Only a page can ask Chromium for the list of speakers, so every look for the spe
 - **On its own, while someone asks.** The engine answers `speaker` at once with what it knows. When that is old, it also looks in the background. A `present` is old after one minute. An `absent` or `unknown` is old after ten seconds, because someone may be connecting the speaker right now. It never looks while a sound plays. The answer is `present` then, because a sound that plays proves a speaker.
 
 An answer that is one more minute older becomes `unknown`. After a sound, the time counts from its end, also when the sound was cut. Nobody asks while no window is open, so Genta in the tray looks only for its bells.
+
+`knownSpeaker` gives the same answer and never looks. [Warnings without a window](warnings.md) come from it.
 
 A look costs a window of about 22 MB for a moment. The first look after a start also starts Chromium's audio and video capture services. They take about 23 MB and stay until Genta quits. The first bell of the day starts them too, so an open screen only brings that cost forward. On a day without bells, the open screen adds it. PR #3 has the measurements.

@@ -9,7 +9,7 @@ Genta is one Electron app that lives in the tray. The harness reaches it in thre
 
 - **As a person.** `openScreen` in `screenPage.ts` finds a control by its role and visible name, then sends real mouse and key events through DevTools.
 - **Through the bridge.** `askPage` in `smokeApp.ts` runs a script in the open window. The script uses `window.genta`, as the screen does.
-- **Through a test hook**, `apps/desktop/src/smokeHook.ts`. It plays sounds, reads the record and the tray menu, and counts the snapshots that Genta took. The hook listens only when the program that started Genta opened a Node message channel. Windows never does that.
+- **Through a test hook**, `apps/desktop/src/smokeHook.ts`. It plays sounds, reads the record, the tray, and the notifications, and counts the snapshots that Genta took. The hook listens only when the program that started Genta opened a Node message channel. Windows never does that.
 
 `apps/desktop/scripts/smoke.ts` is the harness. It starts the app, drives it, reads the record from the running engine, and exits with an error at the first check that fails.
 
@@ -56,6 +56,7 @@ Before you blame the app, check these:
 | The screen without a speaker                                  | Windows        | [use-the-screen](features/use-the-screen.md) |
 | A bell rings, a restart repeats nothing, a quit cuts a bell   | macOS, Windows | [ring-bells](features/ring-bells.md)         |
 | A bell without a speaker, and a change of the time zone       | Windows        | [ring-bells](features/ring-bells.md)         |
+| A lost speaker with the window closed: notifications and tray | Windows        | [warnings](features/warnings.md)             |
 | The login entry, the tray checkbox, and Task Manager's switch | Windows        | [start-and-tray](features/start-and-tray.md) |
 | A damaged database                                            | Windows        | [start-and-tray](features/start-and-tray.md) |
 
@@ -65,6 +66,7 @@ What to run after a change:
 - **The sound player** (`src/sound`): the harness on Windows. Only that run measures sound at the speaker.
 - **The window bridge** (`src/screen`, `mainWindow.ts`): run the tests in `src/screen`, then the harness on both systems. The tests cover what is sent and when. Only the harness covers the preload, the sender check, and the close of a real window.
 - **The screen** (`apps/ui`): run the tests in `apps/ui`, then the harness on both systems. The tests use a fake Genta. Only the harness joins the real screen to the real main process.
+- **The warnings** (`watchTroubles.ts`, `notifications.ts`, `problems.ts`): run `watchTroubles.test.ts` and `problems.test.ts`, then the harness on Windows. A run on macOS raises no warning.
 - **`main.ts`, the tray, the login entry, or the installer**: the harness on Windows.
 
 To look at one state yourself, write a script in the scratch folder and import the same harness:
@@ -87,7 +89,7 @@ Run it with `node <script>` from `apps/desktop`. `app.send` takes every command 
 
 - Keep the whole output. Each `ok:` line names one proven behavior, and the table at the end has the memory of each state. In CI the table is also in the job summary.
 - A bell needs two proofs: the speaker meter heard it in its minute, and the record says `rang`. Silence also needs two: the meter heard nothing, and the record says why.
-- `--pictures <folder>` saves the screen in each state, in light and dark. On Windows, a file that ends in `-window` shows the whole window with its title bar, and `tray-menu` shows the open menu of the tray icon. CI uploads them as `genta-screen-pictures`. Look at them, because no check judges how the screen looks.
+- `--pictures <folder>` saves the screen in each state, in light and dark. On Windows, a file that ends in `-window` shows the whole window with its title bar, `tray-menu` shows the open menu of the tray icon, `tray-menu-trouble` shows it without a speaker, and `notification-before` and `notification-after` show the desktop around a lost bell. CI uploads them as `genta-screen-pictures`. Look at them, because no check judges how the screen looks.
 - The meter exists only on Windows. On macOS, report the record alone, and say that no sound was measured.
 - When you add a behavior, add its check to the harness, and make it fail once by breaking the code. A script of your own that imports one check, such as `checkVolumeZero`, shows that in about a minute.
 
