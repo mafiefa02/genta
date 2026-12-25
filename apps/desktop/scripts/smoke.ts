@@ -1,20 +1,19 @@
 // Without options this runs the built app unpackaged. `--executable <Genta.exe>` runs an installed
-// one. Switches after `--` go to Chromium, to compare their memory. On Windows the script turns
-// every speaker off and on, and changes the time zone and Genta's login entry, so run it only where
-// nobody needs them, as in CI.
+// one, `--pictures <folder>` saves pictures, and switches after `--` go to Chromium. On Windows it
+// switches the speakers, the time zone, light and dark mode, and Genta's login entry, so run it only
+// where nobody needs them, as in CI.
 import * as NodeFS from "node:fs";
 import * as NodePath from "node:path";
 
 import {
-  type App,
   closeWindow,
   endEverything,
-  exitOf,
   hasNoWindow,
+  isInstalled,
   isRenderer,
   isWindows,
   kindOf,
-  launch,
+  launchAgain,
   measure,
   powershell,
   quitFromTray,
@@ -32,6 +31,7 @@ import {
   checkFirstEntry,
   disableEntry,
 } from "./smokeLogin.ts";
+import { checkFirstRun, checkScreen, checkSpeakerGone } from "./smokeScreen.ts";
 import { checkSounds } from "./smokeSounds.ts";
 import { forgetLoginEntry } from "./windowsLogin.ts";
 import { startSpeakerMeter } from "./windowsSpeaker.ts";
@@ -60,13 +60,6 @@ $own = New-Object System.Windows.Automation.PropertyCondition([System.Windows.Au
   ForEach-Object { $_.FindAll('Subtree', [System.Windows.Automation.Condition]::TrueCondition) } |
   ForEach-Object { $_.Current.Name }`);
 
-const launchAgain = async (running: App) => {
-  const second = launch([]);
-  second.stderr.pipe(process.stderr);
-  await exitOf(second, "The second launch");
-  return visiblePage(running);
-};
-
 const checkBrokenDatabase = async () => {
   const database = NodePath.join(userDataDir, "genta.db");
   for (const suffix of ["-wal", "-shm"]) NodeFS.rmSync(`${database}${suffix}`, { force: true });
@@ -81,16 +74,15 @@ const checkBrokenDatabase = async () => {
   console.log("ok: Genta says that it cannot open a damaged database, and its tray still quits it");
 };
 
-// The installed app is the only one that starts at login.
-const installed = isWindows && process.argv.includes("--executable");
-if (installed) forgetLoginEntry();
+if (isInstalled) forgetLoginEntry();
 const meter = isWindows ? await startSpeakerMeter() : undefined;
 try {
   const first = await startApp([]);
   const page = await visiblePage(first);
   console.log("ok: the window opens and shows its page");
   const open = await measure("Window open", first.pid);
-  if (installed) await checkFirstEntry(first);
+  await checkFirstRun(first);
+  if (isInstalled) await checkFirstEntry(first);
 
   await closeWindow(first, page.id);
   await rendererEnds(first.pid, "the renderer to end");
@@ -111,8 +103,9 @@ try {
   await rendererEnds(first.pid, "the renderer to end");
   await checkUpdatesStop(first);
   const shown = await measure("In the tray, after updates", first.pid);
-  // The window that publishes the bells is a new one, so this also checks a second connection.
+  // The screen is a new one, so this also checks a second connection.
   await launchAgain(first);
+  await checkScreen(first, meter);
 
   const { app: last, checkRecord } = await checkBells({
     app: first,
@@ -120,10 +113,11 @@ try {
     startArgs: ["--start-in-tray"],
     onRestart: async (app) => {
       await visiblePage(app);
-      if (installed) await checkEntryStaysAway(app);
+      if (isInstalled) await checkEntryStaysAway(app);
     },
+    onSpeakerGone: checkSpeakerGone,
   });
-  const disabled = installed ? await disableEntry(last) : undefined;
+  const disabled = isInstalled ? await disableEntry(last) : undefined;
   await quitFromTray(last);
 
   const atLogin = await startApp(["--start-in-tray"]);

@@ -74,6 +74,8 @@ type Options = {
   readonly meter: SpeakerMeter | undefined;
   readonly startArgs: ReadonlyArray<string>;
   readonly onRestart: (app: App) => Promise<void>;
+  /** Runs in the minute of a bell that has no speaker. Its result runs when the speaker is back. */
+  readonly onSpeakerGone: (app: App) => Promise<() => Promise<void>>;
 };
 
 /**
@@ -142,16 +144,18 @@ export const checkBells = async (options: Options) => {
   console.log("ok: a bell that a quit cuts off is interrupted, and does not ring again");
 
   if (meter !== undefined) {
-    const silentSince = await withoutSpeakers(meter, async () => {
+    const { silentSince, checkReturn } = await withoutSpeakers(meter, async () => {
       if (Date.now() >= missed.start) throw new Error("The speaker turned off too late.");
       const since = Date.now();
+      const check = await options.onSpeakerGone(app);
       await sleepUntil(missed.start + MINUTE_MS);
-      return since;
+      return { silentSince: since, checkReturn: check };
     });
     await NodeTimersPromises.setTimeout(NEXT_LOOK_MS);
     staysSilent(silentSince, "A bell without a speaker");
     await expectRing(app, { minute: missed.minute, status: "missed", problem: "no-speaker" });
     console.log("ok: a bell without a speaker is missed, and does not ring late");
+    await checkReturn();
   }
 
   const checkRecord = async (later: App) => {

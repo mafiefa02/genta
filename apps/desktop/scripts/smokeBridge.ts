@@ -5,7 +5,8 @@ import * as NodeTimersPromises from "node:timers/promises";
 import { minuteOf } from "../src/bells/localTime.ts";
 import { Reply, Update } from "../src/screen/bridge.ts";
 import { Command } from "../src/screen/contract.ts";
-import { type App, askPage, waitFor } from "./smokeApp.ts";
+import { openScreen } from "./screenPage.ts";
+import { type App, askPage, visiblePage, waitFor } from "./smokeApp.ts";
 
 // Genta looks once a second, so several looks fit in it.
 const SEVERAL_LOOKS_MS = 4000;
@@ -59,8 +60,10 @@ const WRONG_COMMANDS = `[
   { _tag: "SetMuted", muted: "yes" },
 ]`;
 
-/** Leaves the page subscribed. */
+/** Leaves the page with its own script, which subscribes. */
 export const checkBridge = async (app: App) => {
+  const screen = await openScreen(app);
+  await screen.reloadWithoutScript();
   const seen = await askPage(
     app,
     `[Object.keys(window.genta).sort(), typeof require, typeof process].join(" ")`,
@@ -103,6 +106,9 @@ export const checkBridge = async (app: App) => {
   const taken = (await app.snapshotsTaken()) - before;
   if (taken < 2) throw new Error(`An open window made Genta take only ${taken} snapshots.`);
   console.log(`ok: Genta takes snapshots only for a subscriber (${taken} in 4 seconds)`);
+  await screen.reload();
+  screen.close();
+  await visiblePage(app);
 };
 
 /** Needs a window that was subscribed when it closed. */

@@ -13,7 +13,7 @@ Genta rings each bell of the live week in its minute, once, and records what hap
 
 ## How to get to it (user POV)
 
-Leave Genta running until the time of a bell. The page does not use the bridge yet, so a user cannot publish one.
+Leave Genta running until the time of a bell. [Use the screen](use-the-screen.md) publishes bells as a user does.
 
 ## Driving it with smoke.ts
 
@@ -23,7 +23,7 @@ Preconditions: Genta runs with an open window, and on Windows a speaker is on.
 - **Ring.** Wait for the first minute. The first sound comes after the minute starts, and `report` shows one ring with `rang`. The page then gets an update in which the bell has the status `rang`.
 - **Restart.** Click **Keluar** in the tray and start Genta in the same minute. The meter stays silent until the next bell, and the record still has one ring.
 - **Cut.** Click **Keluar** two seconds into the second bell. After the start, its ring is `interrupted`, and the meter stays silent.
-- **Lose the speaker.** Turn the speakers off before the third minute and on after it. The ring is `missed` with `no-speaker`, and no late sound follows.
+- **Lose the speaker.** Turn the speakers off before the third minute and on after it. `withoutSpeakers` turns them on also when a check fails. The ring is `missed` with `no-speaker`, and no late sound follows.
 - **Change the zone.** `checkTimeZone` runs `tzutil /s` against a Genta that has only been in the tray. `clock` shows the minute of the new zone.
 
 ## Gotchas
