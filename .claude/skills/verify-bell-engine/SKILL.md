@@ -1,35 +1,35 @@
 ---
 name: verify-bell-engine
-description: Model-check Genta's bell engine (catching up, clock changes, claiming a ring, crashes, and publishing) against the rules in docs/plan.md. Use after any change to apps/desktop/src/bells/ringRecord.ts or bellEngine.ts, to the engine or ring table in database.ts, or to the design in docs/bell-engine.md, and before you decide that a missing, extra, or repeated bell cannot happen.
+description: Model-check Genta's bell engine (catching up, clock changes, claiming a ring, crashes, publishing, muting a day, ringing by hand, and Stop) against the rules in docs/plan.md. Use after any change to apps/desktop/src/bells/ringRecord.ts or bellEngine.ts, to the engine or ring table in database.ts, or to the design in docs/bell-engine.md, and before you decide that a missing, extra, or repeated bell cannot happen.
 ---
 
 # Verify the bell engine
 
-**The rules.** A bell never rings twice. A bell that did not ring is recorded. Editing changes nothing that rings until the user publishes.
-**The harm if one breaks.** A school hears a bell twice, or misses one and nobody can see that it was missed.
+**The rules.** A bell never rings twice, and a muted bell never rings. A bell that did not ring is recorded, with a true reason. Editing changes nothing that rings until the user publishes.
+**The harm if one breaks.** People hear a bell twice, or hear one on a day that they muted, or miss one and nobody can see that it was missed.
 
-`specs/BellEngine.tla` is a TLA+ model of the engine. TLC, the TLA+ model checker, tries every order of clock changes, sleeps, crashes, publishes, speaker failures, and engine steps, within the bounds in each `.cfg`. The tests in `bellEngine.test.ts` try only the orders that someone wrote down.
+`specs/BellEngine.tla` is a TLA+ model of the engine. TLC, the TLA+ model checker, tries every order of clock changes, sleeps, crashes, publishes, mutes, rings by hand, stops, speaker failures, and engine steps, within the bounds in each `.cfg`. The tests in `bellEngine.test.ts` try only the orders that someone wrote down.
 
 The model is written by hand. It does not read the code, so a change to the code never makes the check fail by itself. You have to bring the change into the model first.
 
 ## Decide whether your change touches the model
 
-It does if it changes a row of the coverage table below. That means what a look writes or deletes, which position it goes on from, what one transaction holds, when a ring is claimed, or what `publish` does.
+It does if it changes a row of the coverage table below. That means what a look writes or deletes, which position it goes on from, what one transaction holds, when a ring is claimed, what ends a turn, or what `publish` and `setMuted` do.
 
 ```sh
-git diff fcdd13f -- apps/desktop/src/bells/ringRecord.ts apps/desktop/src/bells/bellEngine.ts apps/desktop/src/bells/database.ts docs/bell-engine.md
+git diff 75463d1 -- apps/desktop/src/bells/ringRecord.ts apps/desktop/src/bells/bellEngine.ts apps/desktop/src/bells/database.ts docs/bell-engine.md
 ```
 
-**The model was last confirmed against the code at commit `fcdd13f`.** Move this commit forward, here and in the command, only after you have checked that the table and the model describe the code at the new commit.
+**The model was last confirmed against the code at commit `75463d1`.** Move this commit forward, here and in the command, only after you have checked that the table and the model describe the code at the new commit.
 
 ## Run it
 
 ```sh
-specs/check.sh            # every config, about a minute and a half
+specs/check.sh            # every config, about five minutes
 specs/check.sh 'break-*'  # some configs, by name or glob
 ```
 
-It needs Java 11 or later. It downloads `tla2tools.jar` 1.7.4 once into `~/.cache/genta-tla/` and checks its SHA-256. Two configs run at a time, each with 512 MB of memory and one worker, so TLC finds the same trace every time.
+It needs Java 11 or later. It downloads `tla2tools.jar` 1.7.4 once into `~/.cache/genta-tla/` and checks its SHA-256. Two configs run at a time, each with 512 MB of memory, one worker, and a temporary folder of its own, so TLC finds the same trace every time.
 
 Each `.cfg` says on its `EXPECT:` line whether its run must pass or which rule it must break. The script exits non-zero when a run ends in another way, and prints the trace. A `break-*` config that passes is a failure too, because the check can no longer see that bug.
 
@@ -37,19 +37,23 @@ Read every trace with the pstack `/statechart` skill. It retells the shortest pa
 
 ## What is checked
 
-| Rule                      | It says                                                                                                                                                    |
-| ------------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `NeverTwice`              | Rule 1. No ring makes a second sound.                                                                                                                      |
-| `NeverTwiceUnderANewName` | Rule 1, for a bell that a publish renamed. The minute does not sound under both names.                                                                     |
-| `ClaimedBeforeSound`      | Rule 1. While a sound plays, its claim is on disk.                                                                                                         |
-| `Recorded`                | Rule 2, by the clock that Windows shows. Each bell that was due in the last 31 days has a row.                                                             |
-| `NothingForgotten`        | Rule 2, by the true time. Once the clock is right, each bell that was due while the clock was right has a row, even when the clock was wrong in between.   |
-| `NoRealBellLost`          | Rule 2, by the true time, for a week that does not change. Each bell of the last 31 days has a row, even when the clock was wrong at the time of the bell. |
-| `NoRealBellLostEarly`     | The same, for as long as the true time is within 31 days of the first look.                                                                                |
-| `NothingInvented`         | After an empty battery, the record names no bell that was not due.                                                                                         |
-| `NothingAddedToThePast`   | The same for the minutes before the one on the clock, whether the clock is right or not. Only two `limit-*` configs use it, and both break it.             |
-| `GetsItsChance`           | A due bell whose minute is on the clock can still ring, unless its minute already rang.                                                                    |
-| `OnlyPublishedBellsRing`  | Rule 3. Genta claims only bells that were due under the last published week.                                                                               |
+| Rule                            | It says                                                                                                                                                                                                             |
+| ------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `NeverTwice`                    | Rule 1. No ring makes a second sound.                                                                                                                                                                               |
+| `NeverTwiceUnderANewName`       | Rule 1, for a bell that a publish renamed. The minute does not sound under both names.                                                                                                                              |
+| `MutedNeverSounds`              | Rule 1. A ring that was ever recorded as `muted` makes no sound, before that or after it, whatever happens to the clock, the week, the mute, or Genta.                                                              |
+| `MutedNeverSoundsUnderANewName` | The same, for a bell that a publish renamed.                                                                                                                                                                        |
+| `SilentWhenMuted`               | Rule 1. Once a mute has done its work, no bell of that day rings until the user unmutes it or mutes another day.                                                                                                    |
+| `ClaimedBeforeSound`            | Rule 1. While a sound plays, its claim is on disk.                                                                                                                                                                  |
+| `Recorded`                      | Rule 2, by the clock that Windows shows. Each bell that was due in the last 31 days has a row.                                                                                                                      |
+| `MutedMeansMuted`               | Rule 2. A ring says `muted` only when the clock showed or passed its minute while the user had that day muted. A bell that was missed before the mute stays missed, unless its minute comes again on the muted day. |
+| `NothingForgotten`              | Rule 2, by the true time. Once the clock is right, each bell that was due while the clock was right has a row, even when the clock was wrong in between.                                                            |
+| `NoRealBellLost`                | Rule 2, by the true time, for a week that does not change. Each bell of the last 31 days has a row, even when the clock was wrong at the time of the bell.                                                          |
+| `NoRealBellLostEarly`           | The same, for as long as the true time is within 31 days of the first look.                                                                                                                                         |
+| `NothingInvented`               | After an empty battery, the record names no bell that was not due.                                                                                                                                                  |
+| `NothingAddedToThePast`         | The same for the minutes before the one on the clock, whether the clock is right or not. Only two `limit-*` configs use it, and both break it.                                                                      |
+| `GetsItsChance`                 | A due bell whose minute is on the clock can still ring, unless its minute already rang or was muted.                                                                                                                |
+| `OnlyPublishedBellsRing`        | Rule 3. Genta claims only bells that were due under the last published week. A mute and an unmute change nothing about that.                                                                                        |
 
 A bell is **due** in a minute when it is in the published week at the moment when the clock reaches that minute. Three cases need care:
 
@@ -57,7 +61,9 @@ A bell is **due** in a minute when it is in the published week at the moment whe
 - When a jump forward passes a minute that Genta already caught up with, or lands on the position that was set aside, that minute is not due again.
 - A clock change that is undone before Genta looks does not count, because Genta cannot see it.
 
-The rules look only at moments when Genta has caught up with the clock.
+The rules about the record look only at moments when Genta has caught up with the clock.
+
+A sound by hand has no ring, so no rule speaks about it. The model has it because it takes the turn: a due bell has to cut it, and it delays the look that closes a `ringing` ring.
 
 ## The configs
 
@@ -72,7 +78,7 @@ The first line of each `.cfg` says what it is about.
 
 ### The known limits
 
-These configs expect a failure that the engine accepts. "Limits" in `docs/bell-engine.md` lists all of them. It also lists the second bell of a minute that is missed because the first one plays too long. That one has no config, because the model has no time inside a minute, and the bell is still recorded. Most of them need a jump of more than 31 days, and the engine takes no further changes for those.
+These configs expect a failure that the engine accepts. "Limits" in `docs/bell-engine.md` lists all of them. It also lists the second bell of a minute that is missed because the first one plays too long. That one has no config, because the model has no time inside a minute, and the bell is still recorded. The volume has none either, because the model does not have it. Most of the others need a jump of more than 31 days, and the engine takes no further changes for those.
 
 | Config                              | What goes wrong                                                                                                                          |
 | ----------------------------------- | ---------------------------------------------------------------------------------------------------------------------------------------- |
@@ -87,6 +93,10 @@ These configs expect a failure that the engine accepts. "Limits" in `docs/bell-e
 | `limit-holiday-then-far-set-back`   | A gap of more than 31 days, a publish, and a clock set far back. A recorded minute gets a missed bell of the new week.                   |
 | `limit-holiday-then-short-set-back` | The same with a set-back of 31 days or less that lands within 31 days of the position before the gap.                                    |
 | `limit-unseen-set-back`             | The clock went back and forth again before Genta looked, and Genta cannot see that.                                                      |
+| `limit-mute-ahead-of-time`          | The clock is ahead on a muted day. After the correction and an unmute, the bells up to that time stay silent.                            |
+| `limit-mute-ends-with-wrong-date`   | The user mutes under a wrong date. After the correction, the bells of the true date ring.                                                |
+| `limit-mute-comes-back`             | The user mutes under a wrong date that is still to come. When that date really comes, the whole day is silent.                           |
+| `limit-new-bell-in-muted-minute`    | A publish adds a bell to a muted minute, and the minute comes again. The new bell shows as missed and not as muted.                      |
 | `limit-sound-never-stops`           | A sound goes on after Genta cut it, and a later bell is missed behind it. The bell is recorded.                                          |
 
 ### Why a catch-up skips a minute that has a waiting ring
@@ -97,21 +107,25 @@ These configs expect a failure that the engine accepts. "Limits" in `docs/bell-e
 
 One action is one transaction, one statement, or one step of the player.
 
-| Model                                           | Code                                                                                                                                                                                                                                       |
-| ----------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
-| `Look`, `LookAt`                                | `look` in `bellEngine.ts`: `interruptRinging` when no bell is being rung, then `catchUp`                                                                                                                                                   |
-| `CaughtUp`, `CatchUp`                           | `catchUp` in `ringRecord.ts`, one transaction                                                                                                                                                                                              |
-| `JumpedFar`, `HasReturned`, `After`, `ReturnTo` | `jumpedFar`, `hasReturned`, `after`, and `returnTo` in `catchUp`                                                                                                                                                                           |
-| `Withdrawn`                                     | The `UPDATE` to `withdrawn` in `catchUp`                                                                                                                                                                                                   |
-| `RecordBells`                                   | `recordBells` in `ringRecord.ts`                                                                                                                                                                                                           |
-| `Publish`                                       | `publish` in `ringRecord.ts`, one transaction                                                                                                                                                                                              |
-| `SaveDraft`                                     | `saveDayPlan` and `saveSchedule` in `schedules.ts`                                                                                                                                                                                         |
-| `Pick`                                          | `startRinging` and the loop of `ringMinute` in `bellEngine.ts`. The step holds the interrupt of the older bell, its `settle`, and the release of the `speaker` permit. While a new bell waits for the permit, `Pick` has not happened yet. |
-| `Ready`, `LeaveWaiting`                         | `ringBell`: `prepare`, then the second reading of the clock                                                                                                                                                                                |
-| `Claim`                                         | `claim` in `ringRecord.ts`                                                                                                                                                                                                                 |
-| `Play`, `PlayEnds`                              | `play` and `settle` in `ringBell`. A `settle` that fails leaves the row at `ringing`.                                                                                                                                                      |
-| `CrashAndRestart`                               | The process dies. Only the disk is left. `PRAGMA synchronous = FULL` in `database.ts` is why a claim survives.                                                                                                                             |
-| `Tick`, `SetClock`                              | What `LocalClock.minute` returns. A new time zone is a `SetClock`. A sleep is several `Tick` steps with no other step between them.                                                                                                        |
+| Model                                           | Code                                                                                                                                                                                                                                                                            |
+| ----------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `Look`, `LookAt`                                | `look` in `bellEngine.ts`: `interruptRinging` when the `oneSound` permit is free, then `catchUp`                                                                                                                                                                                |
+| `CaughtUp`, `CatchUp`                           | `catchUp` in `ringRecord.ts`, one transaction                                                                                                                                                                                                                                   |
+| `JumpedFar`, `HasReturned`, `After`, `ReturnTo` | `jumpedFar`, `hasReturned`, `after`, and `returnTo` in `catchUp`                                                                                                                                                                                                                |
+| `Withdrawn`                                     | The `UPDATE` to `withdrawn` in `catchUp`                                                                                                                                                                                                                                        |
+| `RecordBells`, `MutedOn`                        | `recordBells` in `ringRecord.ts`, with `muted_on`                                                                                                                                                                                                                               |
+| `Publish`                                       | `publish` in `ringRecord.ts`, one transaction                                                                                                                                                                                                                                   |
+| `SetMuted`                                      | `setMuted` in `ringRecord.ts`, one transaction, for a mute and an unmute                                                                                                                                                                                                        |
+| `CutForMute`                                    | `Fiber.interrupt(current.fiber)` in `setMuted` of `bellEngine.ts`. It comes after the transaction, so a crash can fall between them. When no bell can be claimed in between, `SetMuted` holds both.                                                                             |
+| `Stop`                                          | `stop` in `bellEngine.ts`, with the `settle` of the bell that it cuts. The other bells of the minute wait for the next look.                                                                                                                                                    |
+| `RingNow`, `HandEnds`                           | `ringNow` and `ringByHand` in `bellEngine.ts`. The model starts a sound by hand whenever no bell is in hand. The code waits until the turn of the minute is over, so the model tries more orders than the code can take.                                                        |
+| `SaveDraft`                                     | `saveDayPlan`, `saveSchedule`, and `saveWeek` in `schedules.ts`                                                                                                                                                                                                                 |
+| `Pick`                                          | `startRinging` and the loop of `ringMinute` in `bellEngine.ts`. The step holds the interrupt of the older bell, its `settle`, and the release of the `oneSound` permit. The older sound can be one by hand. While a new bell waits for the permit, `Pick` has not happened yet. |
+| `Ready`, `LeaveWaiting`                         | `ringBell`: `prepare`, then the second reading of the clock                                                                                                                                                                                                                     |
+| `Claim`                                         | `claim` in `ringRecord.ts`                                                                                                                                                                                                                                                      |
+| `Play`, `PlayEnds`                              | `play` and `settle` in `ringBell`. A `settle` that fails leaves the row at `ringing`.                                                                                                                                                                                           |
+| `CrashAndRestart`                               | The process dies. Only the disk is left. `PRAGMA synchronous = FULL` in `database.ts` is why a claim survives.                                                                                                                                                                  |
+| `Tick`, `SetClock`                              | What `LocalClock.minute` returns. A new time zone is a `SetClock`. A sleep is several `Tick` steps with no other step between them.                                                                                                                                             |
 
 ## Read an unexpected failure
 
@@ -142,6 +156,22 @@ One action is one transaction, one statement, or one step of the player.
 | `built-long-jumps`, `built-long-jumps-awake` | 6, with a limit of 2 | 1                   | every week with one ring at most | 2             | 0       | 0         |
 | `built-correction-in-steps`                  | 6, with a limit of 2 | 1                   | every week with one ring at most | 3             | 0       | 0         |
 
+These configs have a mute, a sound by hand, or both. A day has two minutes, so midnight falls between the second and the third. Unless the table says otherwise, the user mutes and unmutes as often as they like. Where the table says that there are sounds by hand, the user also rings by hand and presses **Stop** as often as they like.
+
+| Configs                   | Minutes              | Bells               | Weeks to publish                 | Clock changes | Crashes | Publishes | Mutes         | Sounds by hand |
+| ------------------------- | -------------------- | ------------------- | -------------------------------- | ------------- | ------- | --------- | ------------- | -------------- |
+| `built-mute-midnight`     | 4                    | 2                   | 3 chosen weeks                   | 0             | 1       | 0         | any           | no             |
+| `built-mute-clock`        | 3                    | 1                   | a bell in every minute           | 2             | 0       | 0         | any           | no             |
+| `built-mute-crash`        | 3                    | 1                   | a bell in every minute           | 1             | 1       | 0         | any           | no             |
+| `built-mute-publish`      | 2, so one day        | 2                   | 2 chosen weeks, saved first      | 2             | 1       | 1         | any           | no             |
+| `built-mute-draft`        | 3                    | 2                   | 2 chosen weeks, saved first      | 0             | 1       | 1         | any           | no             |
+| `built-mute-renamed-bell` | 3                    | 1 bell with 2 names | 2 chosen weeks                   | 1             | 0       | 1         | any           | no             |
+| `built-mute-long-jumps`   | 4, with a limit of 2 | 1                   | every week with one ring at most | 2             | 0       | 0         | one day, once | no             |
+| `built-by-hand`           | 3                    | 2                   | 2 chosen weeks                   | 1             | 1       | 1         | none          | yes            |
+| `built-by-hand-and-mute`  | 3                    | 2                   | 2 chosen weeks                   | 0             | 1       | 0         | any           | yes            |
+
+In a config without publishes, the weeks are those that Genta can start with.
+
 The limit stands for the 31 days of `HISTORY_DAYS`. The other configs have no limit, because it is larger than their number of minutes. The bounds of the `limit-*`, `break-*`, and `can-*` configs are in the files. They only have to reach one failure.
 
 A bug that needs more minutes, clock changes, crashes, or publishes than these is out of reach. So is a mix that no config has, such as a crash while the battery is empty.
@@ -149,10 +179,14 @@ A bug that needs more minutes, clock changes, crashes, or publishes than these i
 ## Not covered
 
 - Time inside a minute. The two-second wait, the five-second look, and the length of a sound are not modelled, and the model never says that a bell rings soon. A bell may start just after its minute, when the clock moves between the second reading and the sound.
-- Two sounds at once. The model has one bell in hand at a time, because the `speaker` permit in `bellEngine.ts` allows no more. The model takes the permit as given, and a test checks it.
+- Two sounds at once. The model has one bell in hand at a time, because the `oneSound` permit in `bellEngine.ts` allows no more. The model takes the permit as given, and a test checks it.
 - Whether every bell of a minute gets its turn, and the order that `place` keeps. The model lets Genta pick any waiting bell, so the rules hold for every order. Tests cover both.
 - The first look ever, with no saved position. The model starts just after it.
-- Which sound plays, the `problem` on a ring, `health`, and `day`. So the rules say that a row exists, not that a screen shows it.
+- Muting together with a far clock jump and a publish. The two `limit-holiday-*` limits hold on a muted day too, and nobody checked whether the added bell then says `muted` or missed.
+- Other mixes on a muted day: a crash beside a far clock jump, a publish and two clock changes across midnight, and a clock change with a sound by hand.
+- The true-time rules on a muted day, such as `NothingForgotten`. A catch-up writes the same rows on a muted day, with another state, and `Recorded` checks them there by the clock.
+- `ringNow` and `stop` as such: whether a sound by hand starts, why it cannot, and whether `stop` waits for silence. Tests cover them. `stop` before a due bell has started its sound only delays that bell until the next look.
+- Which sound plays, its volume, the `problem` on a ring, `health`, `day`, and `overview`. So the rules say that a row exists, not that a screen shows it.
 - The match of a ring and a bell by minute, name, and sound. Each bell has a fixed number here, and a renamed bell is another number.
 - Two far clock changes in a row before the clock returns, such as 2026 to 2009 to 1999. The `limit-far-jumps-*` configs show what that costs.
 - Any failed write but the end of a bell. SQLite and the disk are trusted to keep a committed transaction whole.
