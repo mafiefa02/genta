@@ -45,7 +45,7 @@ const HAPPENED = {
 const statusOf = (
   { status, problem }: BellOfToday,
   isNext: boolean,
-  { muted, speaker }: Snapshot,
+  { muted, speaker, health }: Snapshot,
 ): Status => {
   if (status === "rang" && problem !== null) {
     return { ...HAPPENED.rang, words: "Memakai suara bawaan" };
@@ -53,10 +53,10 @@ const statusOf = (
   if (status !== "coming") return HAPPENED[status];
   if (problem !== null) return { tone: "bad", words: "Belum berbunyi" };
   if (muted) return HAPPENED.muted;
-  if (!isNext) return { tone: "plain", words: null };
-  return speaker === "absent"
-    ? { tone: "bad", words: "Tidak akan berbunyi" }
-    : { tone: "now", words: "Berikutnya" };
+  // `next` ignores both, and one marked bell would read as if only that one were in danger.
+  if (speaker === "absent") return { tone: "bad", words: "Tidak akan berbunyi" };
+  if (health._tag === "Failing") return { tone: "bad", words: "Mungkin tidak berbunyi" };
+  return isNext ? { tone: "now", words: "Berikutnya" } : { tone: "plain", words: null };
 };
 
 const row = AppDef.fragment((h, bell: Pick<BellOfToday, "time" | "name">, status: Status | null) =>

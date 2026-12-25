@@ -253,6 +253,8 @@ layer(Host, { buildPerTest: true })("App", (it) => {
             /Bel tidak akan berbunyi sampai pengeras suara disambungkan ke komputer ini.$/,
           );
         yield* play.expect(row("12.00")).toHaveText(/Tidak akan berbunyi$/);
+        yield* play.expect(row("13.00")).toHaveText(/Tidak akan berbunyi$/);
+        yield* play.expect(row("16.30")).toHaveText(/Tidak akan berbunyi$/);
         yield* play.expect(button("Bunyikan bel")).toBeDisabled();
         play.fake.tell(show({}));
         yield* play.expect(heading).toHaveText("12.00");
@@ -334,6 +336,15 @@ layer(Host, { buildPerTest: true })("App", (it) => {
         yield* play
           .expect(Locator.text("Pengeras suara tidak ditemukan. Sambungkan pengeras suara."))
           .toExist();
+      }),
+    );
+
+    it.effect("trusts no coming bell while Genta is failing", () =>
+      Effect.gen(function* () {
+        const play = yield* open(STATES.failing());
+        yield* play.expect(row("12.00")).toHaveText(/Mungkin tidak berbunyi$/);
+        yield* play.expect(row("16.30")).toHaveText(/Mungkin tidak berbunyi$/);
+        yield* play.expect(Locator.text("Berikutnya")).toBeAbsent();
       }),
     );
 
