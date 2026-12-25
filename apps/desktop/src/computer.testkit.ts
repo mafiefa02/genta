@@ -75,7 +75,11 @@ export const makeComputer = Effect.fnUntraced(function* (zone: string, wallClock
   const player = SoundPlayer.of({
     warm: Effect.flatMap(clock.minute, (minute) => {
       computer.warmed.push(minute);
-      return computer.warmBreaks ? Effect.die("The window crashed") : Effect.void;
+      if (computer.warmBreaks) return Effect.die("The window crashed");
+      return Effect.andThen(
+        Effect.sleep(computer.preparation),
+        Effect.suspend(() => (computer.speaker ? Effect.void : Effect.fail(new NoSpeaker()))),
+      );
     }),
     ready: Effect.fn("computer.ready")(function* (sound) {
       computer.asked.push(sound ?? BUILT_IN);

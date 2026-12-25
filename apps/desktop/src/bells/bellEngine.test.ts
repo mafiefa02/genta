@@ -1343,4 +1343,88 @@ layer(NodeServices.layer)("BellEngine", (it) => {
       }).pipe(runGenta);
     }),
   );
+
+  it.effect("learns that the speaker is missing in the minute before a bell", () =>
+    Effect.gen(function* () {
+      const { computer, runGenta } = yield* makeComputer(JAKARTA, `${MONDAY} 06:43`);
+      computer.speaker = false;
+      yield* Effect.gen(function* () {
+        const engine = yield* BellEngine;
+        yield* publish(SCHOOL_DAYS);
+        yield* TestClock.adjust("65 seconds");
+        assert.deepStrictEqual(computer.warmed, [`${MONDAY} 06:44`]);
+        assert.strictEqual(yield* engine.speaker, "absent");
+      }).pipe(runGenta);
+    }),
+  );
+
+  it.effect("looks for the speaker only while someone asks", () =>
+    Effect.gen(function* () {
+      const { computer, runGenta } = yield* makeComputer(JAKARTA, `${MONDAY} 06:00`);
+      computer.preparation = Duration.seconds(1);
+      const askFor = Effect.fnUntraced(function* (seconds: number) {
+        const { speaker } = yield* BellEngine;
+        yield* Effect.repeat(Effect.andThen(TestClock.adjust("1 second"), speaker), {
+          times: seconds - 1,
+        });
+        return yield* speaker;
+      });
+      yield* Effect.gen(function* () {
+        const { speaker } = yield* BellEngine;
+        yield* TestClock.adjust("5 minutes");
+        assert.lengthOf(computer.warmed, 0);
+
+        assert.strictEqual(yield* speaker, "unknown");
+        assert.strictEqual(yield* askFor(50), "present");
+        assert.lengthOf(computer.warmed, 1);
+
+        computer.speaker = false;
+        assert.strictEqual(yield* askFor(20), "absent");
+        assert.lengthOf(computer.warmed, 2);
+        computer.speaker = true;
+        assert.strictEqual(yield* askFor(15), "present");
+
+        yield* TestClock.adjust("10 minutes");
+        assert.lengthOf(computer.warmed, 3);
+        assert.strictEqual(yield* speaker, "unknown");
+      }).pipe(runGenta);
+    }),
+  );
+
+  it.effect("learns about the speaker from a bell, and does not look while one plays", () =>
+    Effect.gen(function* () {
+      const { computer, runGenta } = yield* makeComputer(JAKARTA, `${MONDAY} 06:00`);
+      computer.soundLength = Duration.minutes(3);
+      yield* Effect.gen(function* () {
+        const engine = yield* BellEngine;
+        yield* engine.ringNow;
+        assert.strictEqual(yield* engine.speaker, "present");
+        yield* TestClock.adjust("90 seconds");
+        yield* engine.speaker;
+        yield* TestClock.adjust("1 second");
+        assert.lengthOf(computer.warmed, 0);
+        yield* TestClock.adjust("2 minutes");
+        assert.strictEqual(yield* engine.speaker, "present");
+      }).pipe(runGenta);
+    }),
+  );
+
+  it.effect("does not trust the speaker after a bell that failed", () =>
+    Effect.gen(function* () {
+      const { computer, runGenta } = yield* makeComputer(JAKARTA, `${MONDAY} 06:44`);
+      computer.playerBreaks = true;
+      yield* Effect.gen(function* () {
+        const engine = yield* BellEngine;
+        yield* publish(SCHOOL_DAYS);
+        yield* TestClock.adjust("61 seconds");
+        assert.deepStrictEqual(yield* rings(MONDAY), ["06:45 failed player-failed"]);
+        assert.strictEqual(yield* engine.speaker, "unknown");
+        computer.speaker = false;
+        yield* TestClock.adjust("10 seconds");
+        yield* engine.speaker;
+        yield* TestClock.adjust("1 second");
+        assert.strictEqual(yield* engine.speaker, "absent");
+      }).pipe(runGenta);
+    }),
+  );
 });

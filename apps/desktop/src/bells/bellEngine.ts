@@ -16,7 +16,14 @@ import * as Semaphore from "effect/Semaphore";
 import { LocalClock } from "./localClock.ts";
 import type { LocalMinute } from "./localTime.ts";
 import { type RecordError, type Ring, RingRecord } from "./ringRecord.ts";
-import { PlayerFailed, type PlayerError, type Sound, SoundPlayer } from "./soundPlayer.ts";
+import {
+  PlayerFailed,
+  type PlayerError,
+  type Sound,
+  SoundPlayer,
+  type SpeakerState,
+} from "./soundPlayer.ts";
+import { watchSpeaker } from "./speakerWatch.ts";
 
 const LONGEST_WAIT = Duration.seconds(5);
 const RETRY_WAIT = Duration.seconds(2);
@@ -44,6 +51,11 @@ export class BellEngine extends Context.Service<
      * the week, so nothing records it. It does nothing while another bell has its turn.
      */
     readonly ringNow: Effect.Effect<void, PlayerError | RecordError>;
+    /**
+     * What Genta knows about the speaker now. While someone asks, it also looks in the background
+     * from time to time, but never while a sound plays.
+     */
+    readonly speaker: Effect.Effect<SpeakerState>;
     /** Cuts the sound that plays, and ends when it is silent. */
     readonly stop: Effect.Effect<void>;
   }
@@ -54,6 +66,7 @@ export class BellEngine extends Context.Service<
       const clock = yield* LocalClock;
       const player = yield* SoundPlayer;
       const record = yield* RingRecord;
+      const speaker = yield* watchSpeaker(player);
 
       const health = yield* Ref.make<Health>({ _tag: "Working" });
       const reportFailure = Effect.fnUntraced(function* (cause: Cause.Cause<unknown>) {
@@ -77,6 +90,7 @@ export class BellEngine extends Context.Service<
       const ready = (sound: Sound) =>
         player.ready(sound).pipe(
           Effect.catchDefect((cause) => Effect.fail(new PlayerFailed({ cause }))),
+          speaker.learnFrom,
           Effect.tapError((error) => Effect.logWarning(error)),
         );
 
@@ -95,10 +109,10 @@ export class BellEngine extends Context.Service<
         );
 
       let sounding = false;
-      const soundOut = <E>(play: Effect.Effect<void, E>) =>
+      const soundOut = (play: Effect.Effect<void, PlayerFailed>) =>
         Effect.suspend(() => {
           sounding = true;
-          return play;
+          return speaker.learnFrom(play);
         }).pipe(
           Effect.ensuring(
             Effect.sync(() => {
@@ -191,7 +205,6 @@ export class BellEngine extends Context.Service<
         });
       });
 
-      const warming = yield* FiberHandle.make();
       let current:
         | { readonly minute: LocalMinute; readonly fiber: Fiber.Fiber<void, RecordError> }
         | undefined;
@@ -209,10 +222,7 @@ export class BellEngine extends Context.Service<
         // Once a minute, because each call may open a window.
         const warmIn = bellNextMinute ? minute : undefined;
         if (warmIn !== undefined && warmIn !== warmedIn) {
-          yield* FiberHandle.run(
-            warming,
-            Effect.catchDefect(player.warm, (defect) => Effect.logWarning(defect)),
-          );
+          yield* speaker.warm;
         }
         warmedIn = warmIn;
       });
@@ -242,6 +252,7 @@ export class BellEngine extends Context.Service<
         }),
         sounding: Effect.sync(() => sounding),
         ringNow,
+        speaker: Effect.suspend(() => speaker.ask({ mayLook: !sounding })),
         stop: FiberHandle.clear(turn),
       });
     }),

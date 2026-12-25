@@ -106,6 +106,6 @@ const ready = Effect.fn("SoundPlayer.ready")(function* (sound: Sound) {
 
 export const soundPlayerLive = Layer.succeed(SoundPlayer, {
   // The first sound after a start is slow, because Chromium starts its audio service for it.
-  warm: ready(null).pipe(Effect.scoped, Effect.ignore),
+  warm: ready(null).pipe(Effect.scoped, Effect.asVoid),
   ready,
 });

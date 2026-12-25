@@ -19,6 +19,10 @@ export const Volume = Schema.Int.check(Schema.isBetween({ minimum: 0, maximum: 1
 );
 export type Volume = typeof Volume.Type;
 
+/** `unknown` until Genta has looked, and when its last look is too old or failed. */
+export const SpeakerState = Schema.Literals(["present", "absent", "unknown"]);
+export type SpeakerState = typeof SpeakerState.Type;
+
 export class NoSpeaker extends Schema.TaggedError<NoSpeaker>()("NoSpeaker", {}) {}
 
 export class SoundUnplayable extends Schema.TaggedError<SoundUnplayable>()("SoundUnplayable", {
@@ -40,8 +44,8 @@ export type ReadySound = {
 export class SoundPlayer extends Context.Service<
   SoundPlayer,
   {
-    /** Prepares for a `ready` within the next minute. It may do nothing. */
-    readonly warm: Effect.Effect<void>;
+    /** Prepares for a `ready` within the next minute, and fails when the shipped bell cannot play. */
+    readonly warm: Effect.Effect<void, PlayerError>;
     /**
      * Succeeds only when a speaker is present and the sound can play. It makes no sound, so the
      * engine can still leave the bell unclaimed.
