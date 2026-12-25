@@ -34,6 +34,17 @@ $bar = New-Object System.Windows.Automation.PropertyCondition([System.Windows.Au
   ForEach-Object { $_.Current.Name -replace '\\s+', ' ' } | Where-Object { $_ }`),
   );
 
+/** The texts of the tooltips that are open now. */
+export const openTooltips = () =>
+  linesOf(
+    powershell(`
+Add-Type -AssemblyName UIAutomationClient, UIAutomationTypes
+[System.Windows.Automation.AutomationElement]::RootElement.FindAll('Children', [System.Windows.Automation.Condition]::TrueCondition) |
+  Where-Object { $_.Current.ClassName -match 'Popup|tooltip' } |
+  ForEach-Object { $_; $_.FindAll('Descendants', [System.Windows.Automation.Condition]::TrueCondition) } |
+  ForEach-Object { $_.Current.Name -replace '\\s+', ' ' } | Where-Object { $_ }`),
+  );
+
 const press = (keys: ReadonlyArray<number>) =>
   powershell(`
 Add-Type -Name Keys -Namespace Genta -MemberDefinition '[DllImport("user32.dll")] public static extern void keybd_event(byte key, byte scan, uint flags, UIntPtr extra);'

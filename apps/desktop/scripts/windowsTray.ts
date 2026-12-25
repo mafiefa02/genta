@@ -13,12 +13,7 @@ $icons = Get-ChildItem '${ICONS}' | Where-Object { $_.GetValue('ExecutablePath')
 if (-not $icons) { throw 'Windows does not know the tray icon of Genta.' }
 $icons | ForEach-Object { Set-ItemProperty -Path $_.PSPath -Name IsPromoted -Type DWord -Value 1 }`);
 
-/**
- * Moves the mouse to the tray icon and clicks its right button. The click goes through Explorer, as
- * a person's does. Gives the place of the click, for when no menu opens.
- */
-export const rightClickTray = (pid: number) =>
-  powershell(`
+const TRAY = `
 $ErrorActionPreference = 'Stop'
 Add-Type -TypeDefinition @'
 using System;
@@ -36,7 +31,7 @@ public static class Tray {
   [DllImport("user32.dll")] static extern void mouse_event(uint flags, int x, int y, uint data, UIntPtr extra);
   [DllImport("user32.dll")] static extern IntPtr WindowFromPoint(Point point);
   [DllImport("user32.dll", CharSet = CharSet.Unicode)] static extern int GetClassName(IntPtr window, StringBuilder name, int size);
-  public static string RightClick(uint pid) {
+  static Point MoveTo(uint pid) {
     var window = IntPtr.Zero;
     uint owner = 0;
     while (owner != pid) {
@@ -50,6 +45,10 @@ public static class Tray {
     Marshal.ThrowExceptionForHR(Shell_NotifyIconGetRect(ref icon, out rect));
     var at = new Point { X = (rect.Left + rect.Right) / 2, Y = (rect.Top + rect.Bottom) / 2 };
     if (!SetCursorPos(at.X, at.Y)) throw new Exception("Windows did not move the mouse.");
+    return at;
+  }
+  public static string RightClick(uint pid) {
+    var at = MoveTo(pid);
     Thread.Sleep(300);
     var name = new StringBuilder(256);
     GetClassName(WindowFromPoint(at), name, name.Capacity);
@@ -57,6 +56,28 @@ public static class Tray {
     mouse_event(0x0010, 0, 0, 0, UIntPtr.Zero);
     return at.X + ", " + at.Y + " on " + name;
   }
+  public static void Leave() {
+    if (!SetCursorPos(200, 200)) throw new Exception("Windows did not move the mouse.");
+    Thread.Sleep(1000);
+  }
+  public static void Hover(uint pid) {
+    MoveTo(pid);
+    // A jump of the pointer is no movement to every program, and this is.
+    mouse_event(0x0001, 1, 0, 0, UIntPtr.Zero);
+    Thread.Sleep(1500);
+  }
 }
 '@
-[Tray]::RightClick(${pid})`).trim();
+`;
+
+/**
+ * Moves the mouse to the tray icon and clicks its right button. The click goes through Explorer, as
+ * a person's does. Gives the place of the click, for when no menu opens.
+ */
+export const rightClickTray = (pid: number) =>
+  powershell(`${TRAY}[Tray]::RightClick(${pid})`).trim();
+
+export const leaveTray = () => powershell(`${TRAY}[Tray]::Leave()`);
+
+/** Holds the mouse over the tray icon until Windows shows its tooltip. */
+export const hoverTray = (pid: number) => powershell(`${TRAY}[Tray]::Hover(${pid})`);
