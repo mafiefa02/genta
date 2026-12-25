@@ -1,5 +1,4 @@
 import * as NodeFS from "node:fs";
-import * as NodePath from "node:path";
 import * as NodeTimersPromises from "node:timers/promises";
 
 import { addMinutes, dateOf, type LocalMinute, timeOf, weekdayOf } from "../src/bells/localTime.ts";
@@ -11,8 +10,8 @@ import {
   closeWindow,
   isWindows,
   launchAgain,
-  picturesDir,
   rendererEnds,
+  savePicture,
   sleepUntil,
   waitFor,
 } from "./smokeApp.ts";
@@ -25,23 +24,18 @@ import type { SpeakerMeter } from "./windowsSpeaker.ts";
 // Three bells and their pictures have to be ready before the first of them.
 const TIME_TO_TYPE_MS = 40_000;
 
-const BACKGROUND = `(() => {
-  const paint = new OffscreenCanvas(1, 1).getContext("2d");
-  paint.fillStyle = getComputedStyle(document.body).backgroundColor;
-  paint.fillRect(0, 0, 1, 1);
-  const [red, green, blue] = paint.getImageData(0, 0, 1, 1).data;
-  return "#" + [red, green, blue].map((part) => part.toString(16).padStart(2, "0")).join("");
-})()`;
-
 const showTheme = async (app: App, screen: ScreenPage, state: string, theme: Theme) => {
   await waitFor(`the ${theme} page background`, async () =>
-    (await screen.evaluate(BACKGROUND)) === PAGE_BACKGROUND[theme] ? true : undefined,
+    (await screen.pageBackground()) === PAGE_BACKGROUND[theme] ? true : undefined,
   );
-  if (picturesDir === undefined) return;
-  NodeFS.mkdirSync(picturesDir, { recursive: true });
-  const file = NodePath.resolve(picturesDir, `${state}-${theme}`);
-  NodeFS.writeFileSync(`${file}.png`, await screen.picture());
-  if (isWindows) saveWindowPicture(app.pid, `${file}-window.png`);
+  const picture = await screen.picture();
+  savePicture(`${state}-${theme}`, (file) => NodeFS.writeFileSync(file, picture));
+  // On a Mac the page only pretends the theme, and the window knows nothing of it.
+  if (!isWindows) return;
+  savePicture(`${state}-${theme}-window`, (file) => saveWindowPicture(app.pid, file));
+  await waitFor(`the ${theme} background of the window behind the page`, async () =>
+    (await screen.windowBackground()) === PAGE_BACKGROUND[theme] ? true : undefined,
+  );
 };
 
 /** Shows a state in light and dark. On a Mac only the page changes, because someone works on it. */

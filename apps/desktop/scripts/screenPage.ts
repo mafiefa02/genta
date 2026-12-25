@@ -43,6 +43,14 @@ const decodeField = Schema.decodeSync(
   Schema.fromJsonString(Schema.Tuple([Schema.String, Schema.String])),
 );
 
+/** Gives the color of one pixel, after `paintIt` has painted it. */
+const colorOf = (paintIt: string) => `(async () => {
+  const paint = new OffscreenCanvas(1, 1).getContext("2d");
+  ${paintIt}
+  const [red, green, blue] = paint.getImageData(0, 0, 1, 1).data;
+  return "#" + [red, green, blue].map((part) => part.toString(16).padStart(2, "0")).join("");
+})()`;
+
 type Role = "button" | "heading";
 
 const ENTER = { key: "Enter", code: "Enter", windowsVirtualKeyCode: 13, text: "\r" };
@@ -90,6 +98,9 @@ export const openScreen = async (app: App) => {
     const params = { expression, awaitPromise: true };
     return (await ask("Runtime.evaluate", params, Evaluated)).result.value;
   };
+
+  const showPage = (display: "none" | "") =>
+    evaluate(`document.documentElement.style.display = "${display}"`);
 
   /** The controls that a screen reader would find. */
   const all = async (role: Role, name: string | RegExp) => {
@@ -189,6 +200,26 @@ export const openScreen = async (app: App) => {
     reload: async () => {
       await ask("Fetch.disable", {}, Nothing);
       await ask("Page.reload", {}, Nothing);
+    },
+
+    pageBackground: () =>
+      evaluate(
+        colorOf(`paint.fillStyle = getComputedStyle(document.body).backgroundColor;
+          paint.fillRect(0, 0, 1, 1);`),
+      ),
+    /** The color that the window paints itself. It hides the page for a moment to see it. */
+    windowBackground: async () => {
+      await showPage("none");
+      try {
+        const clip = { x: 0, y: 0, width: 1, height: 1, scale: 1 };
+        const { data } = await ask("Page.captureScreenshot", { format: "png", clip }, Picture);
+        return await evaluate(
+          colorOf(`const bytes = Uint8Array.from(atob("${data}"), (each) => each.charCodeAt(0));
+            paint.drawImage(await createImageBitmap(new Blob([bytes])), 0, 0);`),
+        );
+      } finally {
+        await showPage("");
+      }
     },
 
     pretendTheme: (value: "light" | "dark") =>

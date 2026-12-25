@@ -37,6 +37,9 @@ const createWindow = () => {
     },
   });
   window.once("ready-to-show", () => window.show());
+  const followTheme = () => window.setBackgroundColor(background());
+  Electron.nativeTheme.on("updated", followTheme);
+  window.once("closed", () => Electron.nativeTheme.off("updated", followTheme));
   // A normal close takes a moment, and an "open" in that moment would focus a dying window.
   // Destroying it leaves no moment between open and gone, and frees the renderer for certain.
   window.on("close", (event) => {

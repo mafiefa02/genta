@@ -21,7 +21,7 @@ Open the window from the tray icon.
 Preconditions: a new profile for `checkFirstRun`, and no bells for `checkScreen`. Both are in `smokeScreen.ts`.
 
 - **Look at the first run.** The heading is **Belum ada bel**, and the page has no list item.
-- **Switch light and dark.** The background of the page equals `PAGE_BACKGROUND`, which the window paints before the page loads. On macOS, DevTools pretends the mode.
+- **Switch light and dark.** The background of the page equals `PAGE_BACKGROUND`, which the window paints before the page loads. On Windows, `screen.windowBackground` hides the page for a moment and reads the color of the window behind it. On macOS, DevTools pretends the mode to the page, so nothing checks the window.
 - **Ring by hand.** Click **Bunyikan bel**, then **Hentikan bel**. The meter hears the bell, and then nothing.
 - **Type three bells** for the next minutes, pick today, and click **Berlakukan**. The first one rings in its minute.
 - **Mute.** Click **Senyapkan hari ini** before the second bell. The meter hears nothing, and the record says `muted`.

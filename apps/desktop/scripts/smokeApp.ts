@@ -22,8 +22,12 @@ const { values, positionals: switches } = NodeUtil.parseArgs({
 export const executable = values.executable ?? electronExecutable();
 /** The installed app is the only one that starts at login. */
 export const isInstalled = isWindows && values.executable !== undefined;
-/** Where the pictures of the screen go. Without it, nobody wants them. */
-export const picturesDir = values.pictures;
+/** Gives `save` a file for the picture, unless nobody wants pictures. */
+export const savePicture = (name: string, save: (file: string) => unknown) => {
+  if (values.pictures === undefined) return;
+  NodeFS.mkdirSync(values.pictures, { recursive: true });
+  save(NodePath.resolve(values.pictures, `${name}.png`));
+};
 const appArgs = values.executable === undefined ? [NodePath.join(import.meta.dirname, "..")] : [];
 
 export const userDataDir = NodeFS.mkdtempSync(NodePath.join(NodeOS.tmpdir(), "genta-smoke-"));
