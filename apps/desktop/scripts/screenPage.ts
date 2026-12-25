@@ -39,6 +39,7 @@ const Found = Schema.Struct({
 const Quads = Schema.Struct({ quads: Schema.Array(Schema.Array(Schema.Finite)) });
 const Picture = Schema.Struct({ data: Schema.String });
 const decodePaused = Schema.decodeUnknownSync(Schema.Struct({ requestId: Schema.String }));
+const decodeTexts = Schema.decodeSync(Schema.fromJsonString(Schema.Array(Schema.String)));
 const decodeField = Schema.decodeSync(
   Schema.fromJsonString(Schema.Tuple([Schema.String, Schema.String])),
 );
@@ -51,7 +52,11 @@ const colorOf = (paintIt: string) => `(async () => {
   return "#" + [red, green, blue].map((part) => part.toString(16).padStart(2, "0")).join("");
 })()`;
 
-type Role = "button" | "heading";
+type Role = "button" | "heading" | "slider";
+type Node = (typeof Found.Type)["nodes"][number];
+
+const isOff = (node: Node | undefined) =>
+  node?.properties?.some((each) => each.name === "disabled" && each.value.value === true) === true;
 
 const ENTER = { key: "Enter", code: "Enter", windowsVirtualKeyCode: 13, text: "\r" };
 
@@ -122,21 +127,24 @@ export const openScreen = async (app: App) => {
       return found.length === 1 ? found[0] : undefined;
     });
 
-  const click = async (role: Role, name: string | RegExp) => {
+  /** Where a control is, once a person could use it. */
+  const boxOf = async (role: Role, name: string | RegExp) => {
     const { backendDOMNodeId: backendNodeId } = await waitFor(
-      `a ${role} "${name}" to click`,
+      `a ${role} "${name}" to use`,
       async () => {
         const [node, ...others] = await all(role, name);
-        const isOff = node?.properties?.some(
-          (each) => each.name === "disabled" && each.value.value === true,
-        );
-        return others.length > 0 || isOff ? undefined : node;
+        return others.length > 0 || isOff(node) ? undefined : node;
       },
     );
     await ask("DOM.scrollIntoViewIfNeeded", { backendNodeId }, Nothing);
     const { quads } = await ask("DOM.getContentQuads", { backendNodeId }, Quads);
     const [left = 0, top = 0, , , right = 0, bottom = 0] = quads[0] ?? [];
-    const mouse = { x: (left + right) / 2, y: (top + bottom) / 2, button: "left", clickCount: 1 };
+    return { left, right, y: (top + bottom) / 2 };
+  };
+
+  const click = async (role: Role, name: string | RegExp) => {
+    const { left, right, y } = await boxOf(role, name);
+    const mouse = { x: (left + right) / 2, y, button: "left", clickCount: 1 };
     await ask(
       "Input.dispatchMouseEvent",
       { ...mouse, type: "mouseMoved", button: "none" },
@@ -144,6 +152,21 @@ export const openScreen = async (app: App) => {
     );
     await ask("Input.dispatchMouseEvent", { ...mouse, type: "mousePressed" }, Nothing);
     await ask("Input.dispatchMouseEvent", { ...mouse, type: "mouseReleased" }, Nothing);
+  };
+
+  /** Pulls the handle of a slider from one end to the other. */
+  const drag = async (name: string | RegExp, to: "lowest" | "highest") => {
+    const { left, right, y } = await boxOf("slider", name);
+    // Both ends lie inside the handle.
+    const ends = [right - 4, left + 4] as const;
+    const [from, until] = to === "lowest" ? ends : ([ends[1], ends[0]] as const);
+    const mouse = { y, button: "left", clickCount: 1 };
+    const send = (type: string, x: number, buttons: number) =>
+      ask("Input.dispatchMouseEvent", { ...mouse, type, x, buttons }, Nothing);
+    await send("mousePressed", from, 1);
+    await send("mouseMoved", (from + until) / 2, 1);
+    await send("mouseMoved", until, 1);
+    await send("mouseReleased", until, 0);
   };
 
   const press = async (key: typeof ENTER | { readonly key: string; readonly text: string }) => {
@@ -177,8 +200,17 @@ export const openScreen = async (app: App) => {
     evaluate,
     find,
     click,
+    drag,
     type,
     pressEnter: () => press(ENTER),
+    isOff: async (role: Role, name: string | RegExp) => isOff(await find(role, name)),
+    /** What the screen says about something that went wrong or is missing. */
+    alerts: async () =>
+      decodeTexts(
+        await evaluate(
+          `JSON.stringify([...document.querySelectorAll('[role="alert"]')].map((each) => each.innerText))`,
+        ),
+      ),
     lacks: async (role: Role, name: string | RegExp) => (await all(role, name)).length === 0,
 
     /** Loads the page again without its script, so that only the preload has run. */
