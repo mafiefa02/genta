@@ -12,7 +12,7 @@ describe("App", () => {
       scene
         .expect(HtmlLocator.role("heading"))
         .toHaveText("Genta")
-        .expect(Locator.text("Jadwal bel akan ditampilkan di sini."))
+        .expect(Locator.text("Jadwal bel sekolah akan ditampilkan di sini."))
         .toExist();
     }),
   );
