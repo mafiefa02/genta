@@ -12,8 +12,10 @@ import {
   aboutRetry,
   aboutSpeaker,
   type Complaint,
+  MUTED_TODAY,
   NO_SPEAKER_NOW,
   UNREADABLE,
+  VOLUME_ZERO,
 } from "@genta/desktop/screen/problems";
 
 import { aboutFailure } from "./complaints.ts";
@@ -83,7 +85,7 @@ const headline = (snapshot: Snapshot) => {
   const isMuted = muted && canStillRing(snapshot);
   if (volume === 0) {
     return {
-      title: "Volume 0, bel senyap",
+      title: VOLUME_ZERO,
       // The line break shows below the headline, and is a space everywhere else.
       detail: isMuted ? `${RAISE}\nHari ini juga disenyapkan.` : RAISE,
       isOver: false,
@@ -91,7 +93,7 @@ const headline = (snapshot: Snapshot) => {
   }
   if (isMuted) {
     return {
-      title: "Disenyapkan hari ini",
+      title: MUTED_TODAY,
       detail: later && `Berbunyi lagi ${later}.`,
       isOver: false,
     };
