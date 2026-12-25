@@ -9,6 +9,7 @@ import {
 import type { SoundCommand } from "@genta/desktop/screen/contract";
 
 import type { Answer, Failure } from "./ask.ts";
+import type { NoDates } from "./dates.ts";
 import { nameOf, quote, type Sound } from "./sounds.ts";
 
 const NOT_DONE = {
@@ -24,7 +25,10 @@ const NOT_DONE = {
   RemoveSound: "Suara belum dihapus.",
   HearSound: "Suara tidak dapat diputar.",
   StopHearing: "Suara belum berhenti.",
-  KeepUndated: "Perubahan belum tersimpan.",
+  SaveCalendar: "Kalender belum tersimpan.",
+  EndRow: "Belum berakhir.",
+  UndoEnd: "Belum kembali.",
+  KeepLeftovers: "Perubahan belum tersimpan.",
 } as const satisfies Record<Failure["request"], string>;
 
 const BECAUSE = {
@@ -33,10 +37,27 @@ const BECAUSE = {
   "player-failed": `${BROKEN_PLAYER} ${NEXT_IS_TRIED}`,
   "not-saved": "Penyimpanan Genta bermasalah. Coba lagi.",
   "no-contact": "Genta tidak dapat menjalankannya. Tutup jendela ini, lalu buka lagi.",
-} as const satisfies Record<Failure["reason"], string>;
+  // Nothing is wrong. Something else changed first, and the screen already shows it.
+  outdated: "Kalender sudah berubah. Ini keadaan yang terbaru.",
+} as const satisfies Record<Extract<Failure["reason"], string>, string>;
 
-export const aboutFailure = ({ request, reason }: Failure) =>
-  `${NOT_DONE[request]} ${BECAUSE[reason]}`;
+/** Two rows of the calendar with bells of their own share a date. */
+export const aboutClash = ([one, other]: readonly [string, string]) =>
+  `“${one}” dan “${other}” jatuh pada tanggal yang sama. Ubah salah satunya.`;
+
+export const aboutFailure = ({ request, reason }: Failure) => {
+  if (reason === "outdated") return BECAUSE.outdated;
+  const because = typeof reason === "string" ? BECAUSE[reason] : aboutClash(reason.clash);
+  return `${NOT_DONE[request]} ${because}`;
+};
+
+/** Why the page cannot use what the user typed as a date. */
+export const aboutNoDates = (typed: string, why: NoDates) => {
+  if (why === "backwards") return "Tanggal akhir ada sebelum tanggal mulai.";
+  if (why === "missing") return `Tanggal “${typed}” tidak ada.`;
+  if (why === "past") return `Tanggal “${typed}” sudah lewat.`;
+  return `Tanggal “${typed}” tidak terbaca. Tulis seperti 21/1.`;
+};
 
 export const CANNOT_CHECK =
   "Genta perlu pengeras suara untuk memeriksa suara baru. Sambungkan pengeras suara, lalu tambahkan lagi.";
@@ -47,7 +68,7 @@ const NOT_ADDED = {
   "bad-name": "Nama berkas itu tidak dapat dipakai. Ganti namanya, lalu tambahkan lagi.",
 } as const;
 
-const notHeard = (sound: Sound, reason: Failure["reason"]) => {
+const notHeard = (sound: Sound, reason: Extract<Failure["reason"], string>) => {
   const why =
     reason === "sound-unplayable"
       ? `Berkasnya rusak atau hilang.${sound === null ? ` ${REINSTALL}` : ""}`

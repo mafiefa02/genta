@@ -9,23 +9,17 @@ import * as Component from "effect/ui/Component";
 import * as Subscription from "effect/ui/Subscription";
 import * as HtmlCommand from "effect/ui/html/HtmlCommand";
 
-import { type About, Ask } from "./ask.ts";
-import { dayPanel, DayPanel, shownDay, START, startButton } from "./day.ts";
-import { AppDef, AppMessage, type AppModel } from "./definition.ts";
+import { type About, Ask, FORGET_LEFTOVERS, type Requests } from "./ask.ts";
+import { CalendarPanel } from "./Calendar.ts";
+import { dayPanel, DayPanel, isUntouched, shownDay, START, startButton } from "./day.ts";
+import { AppDef, AppMessage, type AppModel, Task } from "./definition.ts";
+import * as Dates from "./dates.ts";
 import { Editor } from "./Editor.ts";
 import { Genta } from "./genta.ts";
-import { isUsualWaiting } from "./sounds.ts";
-import { Undated } from "./undated.ts";
-import {
-  blindPanel,
-  clock,
-  isEmpty,
-  isTroubled,
-  nowPanel,
-  ringButton,
-  volumeSlider,
-} from "./now.ts";
-import { changedDays } from "./editing.ts";
+import { blindPanel, clock, isTroubled, nowPanel, ringButton, volumeSlider } from "./now.ts";
+import { EditorStart } from "./placed.ts";
+import { draftOf, liveOf, waitingIn } from "./plan.ts";
+import { NO_LEFTOVERS, Undated } from "./undated.ts";
 
 const loseContact = (patience: Duration.Input) =>
   Stream.fromEffect(Effect.as(Effect.sleep(patience), AppMessage.LostContact()));
@@ -51,20 +45,25 @@ const updates = Stream.unwrap(
 
 const sameSnapshot = Schema.toEquivalence(Snapshot);
 
-type Requests = Parameters<typeof Ask.make>[0]["requests"];
-
 const ask = (about: About, ...requests: Requests) =>
   Ask.make({ about, requests }).pipe(
     Command.map((failure) => AppMessage.CompletedAsk({ about, failure })),
   );
 
-class ReadUndated extends Command.Service<ReadUndated>()("@genta/ui/App/ReadUndated", {
+const askAboutEnding = (request: Requests[number]) =>
+  // An edit that the click on the button ended has to be saved before the row ends.
+  Ask.make({ about: "schedule", requests: [request] }).pipe(
+    Command.map((failure) => AppMessage.CompletedEnding({ failure })),
+  );
+
+class ReadLeftovers extends Command.Service<ReadLeftovers>()("@genta/ui/App/ReadLeftovers", {
   success: AppMessage,
 }) {
   static readonly layer = this.toLayer(
     Effect.gen(function* () {
       const undated = yield* Undated;
-      return () => Effect.map(undated.read, (rows) => AppMessage.FoundUndated({ rows }));
+      return () =>
+        Effect.map(undated.read, (leftovers) => AppMessage.FoundLeftovers({ leftovers }));
     }),
   );
 }
@@ -74,14 +73,27 @@ const focusDay = HtmlCommand.Focus.make({ ref: DayPanel }).pipe(Command.asNoop);
 const receive = (model: AppModel, snapshot: Snapshot): AppModel => {
   const { contact, snapshot: last, volume, failure } = model;
   if (contact === "fine" && last !== null && sameSnapshot(last, snapshot)) return model;
+  // What it said was true about the screen of that minute.
+  const isOver = failure?.reason === "outdated" && last?.minute !== snapshot.minute;
   const hasNewSpeaker = last?.speaker === "absent" && snapshot.speaker === "present";
   return {
     ...model,
     contact: "fine",
     snapshot,
     volume: volume === snapshot.volume ? null : volume,
-    failure: hasNewSpeaker && failure?.reason === "no-speaker" ? null : failure,
+    failure: isOver || (hasNewSpeaker && failure?.reason === "no-speaker") ? null : failure,
   };
+};
+
+/** Goes on with the first thing that waits. Dates come first, because they can hold up the rest. */
+const resume = ({ snapshot, leftovers }: AppModel) => {
+  const editor = Task.Bells({ initial: EditorStart.Resume() });
+  if (snapshot === null) return null;
+  const { days, start } = waitingIn(liveOf(snapshot), draftOf(snapshot));
+  const isAboutBells = leftovers.bells !== null || days.length > 0 || start !== null;
+  return leftovers.dates.length === 0 && isAboutBells
+    ? editor
+    : Task.Calendar({ startsWithLater: false });
 };
 
 export const App = AppDef.make({
@@ -90,17 +102,17 @@ export const App = AppDef.make({
       contact: "waiting",
       snapshot: null,
       picked: null,
-      undated: [],
-      editor: null,
+      leftovers: NO_LEFTOVERS,
+      task: null,
       volume: null,
       failure: null,
-    }).run(ReadUndated.make()),
+    }).run(ReadLeftovers.make()),
   update: {
     ReceivedUpdate: ($, { update }) =>
       update._tag === "Snapshot"
         ? receive($.model, update.snapshot)
         : $.evolve({ contact: "unreadable" }),
-    FoundUndated: ($, { rows }) => $.evolve({ undated: rows }),
+    FoundLeftovers: ($, { leftovers }) => $.evolve({ leftovers }),
     LostContact: ($) => $.evolve({ contact: "lost" }),
     ClickedRing: ($) => $.run(ask("sound", { _tag: "RingNow" })),
     ClickedStop: ($) => $.run(ask("sound", { _tag: "Stop" })),
@@ -111,62 +123,82 @@ export const App = AppDef.make({
     ReleasedVolume: ($, { volume }) =>
       $.evolve({ volume }).run(ask("volume", { _tag: "SetVolume", volume })),
     ClickedDay: ($, { day }) => $.evolve({ picked: day }),
-    ClickedEdit: ($, { day }) => $.evolve({ picked: day, editor: { day, add: false } }),
-    ClickedAdd: ($, { day }) => $.evolve({ picked: day, editor: { day, add: true } }),
-    ClickedResume: ($) => $.evolve({ editor: { day: null, add: false } }),
+    ClickedEdit: ($, { day, initial }) => $.evolve({ picked: day, task: Task.Bells({ initial }) }),
+    ClickedCalendar: ($) => $.evolve({ task: Task.Calendar({ startsWithLater: false }) }),
+    ClickedLater: ($) => $.evolve({ task: Task.Calendar({ startsWithLater: true }) }),
+    ClickedResume: ($) => $.evolve({ task: resume($.model) }),
+    ClickedEnd: ($, { id }) => $.run(askAboutEnding({ _tag: "EndRow", id })),
+    ClickedUndoEnd: ($) => $.run(askAboutEnding({ _tag: "UndoEnd" })),
     ClickedApplyDraft: ($) => $.run(ask("schedule", { _tag: "Publish" })),
-    ClickedDropDraft: ($) =>
-      $.run(ask("schedule", { _tag: "DiscardDraft" }, { _tag: "KeepUndated", rows: [] })),
+    ClickedDropDraft: ($) => $.run(ask("schedule", { _tag: "DiscardDraft" }, FORGET_LEFTOVERS)),
     CompletedAsk: ($, { about, failure }) => {
       if (failure !== null) {
         const volume = about === "volume" ? null : $.model.volume;
         return $.evolve({ failure: { about, ...failure }, volume });
       }
       const cleared = $.evolve({ failure: (last) => (last?.about === about ? null : last) });
-      return about === "schedule" ? cleared.evolve({ undated: [] }).run(focusDay) : cleared;
+      return about === "schedule"
+        ? cleared.evolve({ leftovers: NO_LEFTOVERS }).run(focusDay)
+        : cleared;
+    },
+    CompletedEnding: ($, { failure }) => {
+      if (failure !== null && failure.reason !== "outdated") {
+        return $.evolve({ failure: { about: "ending", ...failure } });
+      }
+      // An open list still has the row. The draft and the page hold everything else of it.
+      return $.evolve({
+        failure: failure && { about: "ending", ...failure },
+        task: null,
+      }).run(ReadLeftovers.make(), focusDay);
     },
     AppliedEditor: ($, { days }) => {
       const { snapshot, picked } = $.model;
       const shown = snapshot && shownDay(snapshot, picked);
       const isShown = shown !== null && days.includes(shown);
       return $.evolve({
-        editor: null,
-        undated: [],
+        task: null,
+        leftovers: NO_LEFTOVERS,
         picked: isShown ? picked : (days[0] ?? picked),
       }).run(focusDay);
     },
-    DroppedEditor: ($) => $.evolve({ editor: null, undated: [] }).run(focusDay),
+    DroppedEditor: ($) => $.evolve({ task: null, leftovers: NO_LEFTOVERS }).run(focusDay),
+    ClosedCalendar: ($) => $.evolve({ task: null }).run(ReadLeftovers.make(), focusDay),
   },
   subscriptions: () => [Subscription.make("updates", updates)],
   view: (h, model) => {
-    const { contact, snapshot, editor } = model;
+    const { contact, snapshot, task, leftovers } = model;
     if (contact === "waiting") return h.main.attr("aria-busy", "true");
     const main = h.main.class("flex h-full");
     const isBlind = contact !== "fine" || snapshot === null;
-    const editorPanel =
-      editor !== null &&
+    const taskPanel =
+      task !== null &&
       snapshot !== null &&
-      Editor(h, {
-        key: "editor",
-        props: {
-          snapshot,
-          undated: model.undated,
-          initialDay: editor.day,
-          initialAdd: editor.add,
-        },
-        onEmit: {
-          Applied: ({ days }) => AppMessage.AppliedEditor({ days }),
-          Dropped: () => AppMessage.DroppedEditor(),
-        },
+      Task.match(task, {
+        Bells: ({ initial }) =>
+          Editor(h, {
+            key: "editor",
+            props: {
+              snapshot,
+              initial,
+              initialUndated: leftovers.bells,
+              initialListing: Dates.listingOf(snapshot.calendar.draft, leftovers.dates),
+              isInCalendar: false,
+            },
+            onEmit: {
+              Applied: ({ days }) => AppMessage.AppliedEditor({ days }),
+              Dropped: () => AppMessage.DroppedEditor(),
+            },
+          }),
+        Calendar: ({ startsWithLater }) =>
+          CalendarPanel(h, {
+            key: "calendar",
+            props: { snapshot, initialUnfinished: leftovers.dates, startsWithLater },
+            onEmit: { Closed: () => AppMessage.ClosedCalendar() },
+          }),
       });
-    if (isBlind) return main.children(blindPanel(h, model), editorPanel);
-    if (editorPanel) return main.children(nowPanel(h, model, snapshot), editorPanel);
-    const isUntouched =
-      isEmpty(snapshot.live) &&
-      changedDays(snapshot.live, snapshot.draft).length === 0 &&
-      !isUsualWaiting(snapshot.sounds) &&
-      model.undated.length === 0;
-    if (!isUntouched || isTroubled(model)) {
+    if (isBlind) return main.children(blindPanel(h, model), taskPanel);
+    if (taskPanel) return main.children(nowPanel(h, model, snapshot), taskPanel);
+    if (!isUntouched(model, snapshot) || isTroubled(model)) {
       return main.children(nowPanel(h, model, snapshot), dayPanel(h, model, snapshot));
     }
     return h.main
@@ -192,4 +224,4 @@ export const App = AppDef.make({
           ),
       );
   },
-}).pipe(Component.provide(Layer.merge(Ask.layer, ReadUndated.layer)));
+}).pipe(Component.provide(Layer.merge(Ask.layer, ReadLeftovers.layer)));

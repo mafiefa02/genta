@@ -31,16 +31,20 @@ export const chosenUsual = ({ usual }: Sounds): BellSound => usual.draft ?? SHIP
 
 export const isUsualWaiting = ({ usual }: Sounds) => usual.draft !== usual.live;
 
-export const aboutWaiting = ({ usual }: Sounds) => `Suara ${quote(usual.draft)} belum berlaku.`;
-
 /** The missing sounds that a live bell should play, and what happens to those bells. */
-export const aboutLost = ({ live, sounds }: Pick<Snapshot, "live" | "sounds">) =>
-  sounds.added
+export const aboutLost = ({
+  live,
+  sounds,
+  calendar,
+}: Pick<Snapshot, "live" | "sounds" | "calendar">) => {
+  const { rows, later } = calendar.live;
+  const weeks = [live, ...rows.map(({ bells }) => bells), later?.week];
+  const all = weeks.flatMap((week) => (week ? Object.values(week).flat() : []));
+  return sounds.added
     .filter(({ isMissing, bells }) => isMissing && bells.live > 0)
     .map(({ sound, bells }) => {
       const names = new Set(
-        Object.values(live)
-          .flat()
+        all
           .filter((bell) => soundOf(bell.sound, sounds.usual.live) === sound)
           .map(({ name }) => name),
       );
@@ -50,3 +54,4 @@ export const aboutLost = ({ live, sounds }: Pick<Snapshot, "live" | "sounds">) =
         detail: `${who} memakai bel bawaan sampai berkasnya ditambahkan lagi.`,
       };
     });
+};

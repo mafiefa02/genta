@@ -1,23 +1,30 @@
-import { Reply } from "@genta/desktop/screen/bridge";
 import { CommandFailed, SoundCommand } from "@genta/desktop/screen/contract";
 import * as Effect from "effect/Effect";
 import * as Schema from "effect/Schema";
+import * as Struct from "effect/Struct";
 import * as Command from "effect/ui/Command";
 
-import { Row } from "./editing.ts";
-import { Genta, Request } from "./genta.ts";
-import { Undated } from "./undated.ts";
+import { AnyReply, Genta, Request } from "./genta.ts";
+import { Leftovers, NO_LEFTOVERS, Undated } from "./undated.ts";
 
-/** The one request that the page answers itself. */
-const KeepUndated = Schema.TaggedStruct("KeepUndated", { rows: Schema.Array(Row) });
+/** The one request that the page answers itself. It changes only the parts that it names. */
+const KeepLeftovers = Schema.TaggedStruct("KeepLeftovers", {
+  bells: Schema.optionalKey(Leftovers.fields.bells),
+  dates: Schema.optionalKey(Leftovers.fields.dates),
+});
+
+export const FORGET_LEFTOVERS = { _tag: "KeepLeftovers", ...NO_LEFTOVERS } as const;
 
 const NoContact = Schema.TaggedStruct("Failed", { reason: Schema.Literal("no-contact") });
 
 /** How a request ended. */
-export const Answer = Schema.Union([Reply, NoContact]);
+export const Answer = Schema.Union([AnyReply, NoContact]);
 export type Answer = typeof Answer.Type;
 
 const NO_CONTACT = NoContact.make({ reason: "no-contact" });
+
+const AnyRequest = Schema.Union([Request, KeepLeftovers]);
+export type Requests = ReadonlyArray<typeof AnyRequest.Type>;
 
 /** What Genta could not do, and why. */
 export const Failure = Schema.Struct({
@@ -34,21 +41,38 @@ export const Failure = Schema.Struct({
     "RemoveSound",
     "HearSound",
     "StopHearing",
-    "KeepUndated",
+    "SaveCalendar",
+    "EndRow",
+    "UndoEnd",
+    "KeepLeftovers",
   ]),
-  reason: Schema.Literals([...CommandFailed.fields.reason.literals, "no-contact"]),
+  reason: Schema.Union([
+    /** `outdated` means that the page was behind, and nothing is wrong. */
+    Schema.Literals([...CommandFailed.fields.reason.literals, "no-contact", "outdated"]),
+    /** Two rows of the calendar share a date. */
+    Schema.Struct({ clash: Schema.Tuple([Schema.String, Schema.String]) }),
+  ]),
 });
 export type Failure = typeof Failure.Type;
 
 export const About = Schema.Literals(["schedule", "usualSound", "sound", "mute", "volume"]);
 export type About = typeof About.Type;
 
+/** Why Genta did not do it, or `null` when it did. */
+const refusalOf = (answer: Answer): Failure["reason"] | null => {
+  if (answer._tag === "Failed") return answer.reason;
+  if (answer._tag === "Outdated") return "outdated";
+  if (answer._tag !== "Overlapping") return null;
+  const [one, other] = answer.rows;
+  return { clash: [one.name, other.name] };
+};
+
 /** Sends requests in order, and stops at the first one that fails. */
 export class Ask extends Command.Service<Ask>()("@genta/ui/ask/Ask", {
   args: {
     /** Requests about one thing wait for each other. */
     about: About,
-    requests: Schema.Array(Schema.Union([Request, KeepUndated])),
+    requests: Schema.Array(AnyRequest),
   },
   success: Schema.NullOr(Failure),
   mode: "queue",
@@ -61,17 +85,19 @@ export class Ask extends Command.Service<Ask>()("@genta/ui/ask/Ask", {
       return Effect.fnUntraced(function* ({ requests }) {
         for (const request of requests) {
           const reason =
-            request._tag === "KeepUndated"
-              ? yield* undated
-                  .keep(request.rows)
+            request._tag === "KeepLeftovers"
+              ? yield* undated.keep(Struct.omit(request, ["_tag"])).pipe(
+                  Effect.as(null),
+                  Effect.catchTags({
+                    NotKept: () => Effect.succeed("not-saved" as const),
+                  }),
+                )
+              : yield* genta
+                  .run(request)
                   .pipe(
-                    Effect.as(null),
-                    Effect.catchTags({ NotKept: () => Effect.succeed("not-saved" as const) }),
-                  )
-              : yield* genta.run(request).pipe(
-                  Effect.catchTags({ NoContact: () => Effect.succeed(NO_CONTACT) }),
-                  Effect.map((answer) => (answer._tag === "Failed" ? answer.reason : null)),
-                );
+                    Effect.catchTags({ NoContact: () => Effect.succeed(NO_CONTACT) }),
+                    Effect.map(refusalOf),
+                  );
           if (reason !== null) return { request: request._tag, reason };
         }
         return null;

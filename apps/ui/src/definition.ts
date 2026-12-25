@@ -1,4 +1,5 @@
 import { Weekday } from "@genta/desktop/bells/localTime";
+import { CalendarRowId } from "@genta/desktop/bells/schedule";
 import { Update } from "@genta/desktop/screen/bridge";
 import { Snapshot } from "@genta/desktop/screen/contract";
 import * as Schema from "effect/Schema";
@@ -6,15 +7,22 @@ import * as UiSchema from "effect/ui/UiSchema";
 import * as Html from "effect/ui/html/Html";
 
 import { About, Failure } from "./ask.ts";
-import { Row } from "./editing.ts";
+import { EditorStart } from "./placed.ts";
 import { Sound } from "./sounds.ts";
+import { Leftovers } from "./undated.ts";
 
 export const { volume: Volume } = Snapshot.fields;
 export type Volume = typeof Volume.Type;
 
+/** What the right side shows in place of the bells of a day. */
+export const Task = UiSchema.TaggedEnum({
+  Bells: { initial: EditorStart },
+  Calendar: { startsWithLater: Schema.Boolean },
+});
+
 export const AppMessage = UiSchema.TaggedEnum({
   ReceivedUpdate: { update: Update },
-  FoundUndated: { rows: Schema.Array(Row) },
+  FoundLeftovers: { leftovers: Leftovers },
   LostContact: {},
   ClickedRing: {},
   ClickedStop: {},
@@ -24,14 +32,19 @@ export const AppMessage = UiSchema.TaggedEnum({
   MovedVolume: { volume: Volume },
   ReleasedVolume: { volume: Volume },
   ClickedDay: { day: Weekday },
-  ClickedEdit: { day: Weekday },
-  ClickedAdd: { day: Weekday },
+  ClickedEdit: { day: Weekday, initial: EditorStart },
+  ClickedCalendar: {},
+  ClickedLater: {},
+  ClickedEnd: { id: CalendarRowId },
+  ClickedUndoEnd: {},
   ClickedResume: {},
   ClickedApplyDraft: {},
   ClickedDropDraft: {},
   CompletedAsk: { about: About, failure: Schema.NullOr(Failure) },
+  CompletedEnding: { failure: Schema.NullOr(Failure) },
   AppliedEditor: { days: Schema.Array(Weekday) },
   DroppedEditor: {},
+  ClosedCalendar: {},
 });
 
 const AppModel = Schema.Struct({
@@ -40,13 +53,18 @@ const AppModel = Schema.Struct({
   snapshot: Schema.NullOr(Snapshot),
   /** The weekday that the user picked, or `null` for the one that matters now. */
   picked: Schema.NullOr(Weekday),
-  /** The bells without a weekday that the user left behind. */
-  undated: Schema.Array(Row),
-  /** What the editor starts with. A `null` day goes on with what the user left behind. */
-  editor: Schema.NullOr(Schema.Struct({ day: Schema.NullOr(Weekday), add: Schema.Boolean })),
+  /** What the user left behind and Genta could not save. */
+  leftovers: Leftovers,
+  task: Schema.NullOr(Task),
   /** Where the user holds the slider, until a snapshot says the same. */
   volume: Schema.NullOr(Volume),
-  failure: Schema.NullOr(Schema.Struct({ about: About, ...Failure.fields })),
+  failure: Schema.NullOr(
+    Schema.Struct({
+      /** The early end of a row and its way back wait for the schedule, and have another place. */
+      about: Schema.Literals([...About.literals, "ending"]),
+      ...Failure.fields,
+    }),
+  ),
 });
 export type AppModel = typeof AppModel.Type;
 

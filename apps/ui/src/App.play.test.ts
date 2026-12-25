@@ -1,9 +1,6 @@
 import { assert, describe, layer } from "@effect/vitest";
-import type { Weekday } from "@genta/desktop/bells/localTime";
-import type { Snapshot } from "@genta/desktop/screen/contract";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
-import * as KeyValueStore from "effect/persistence/KeyValueStore";
 import * as TestClock from "effect/testing/TestClock";
 import { HtmlLocator, HtmlPlay, TestGlobalEvents } from "effect/ui/html/testing";
 import * as Locator from "effect/ui/testing/Locator";
@@ -11,7 +8,7 @@ import * as TestHost from "effect/ui/testing/TestHost";
 
 import { App } from "./App.ts";
 import { Volume } from "./definition.ts";
-import { makeFakeGenta, NO_BELLS, snapshotOf, WEEK } from "./fakeGenta.ts";
+import { makeFakeGenta, NO_BELLS, WEEK } from "./fakeGenta.ts";
 import {
   ANNOUNCEMENT,
   DRAFT,
@@ -23,43 +20,19 @@ import {
   usualSound,
 } from "./fakeStates.ts";
 import { Genta } from "./genta.ts";
+import {
+  alert,
+  button,
+  type Fake,
+  field,
+  heading,
+  Host,
+  open,
+  row,
+  show,
+  slider,
+} from "./play.testkit.ts";
 import { Undated } from "./undated.ts";
-
-const button = (name: string | RegExp) => HtmlLocator.role("button", { name });
-const field = (name: string | RegExp) => HtmlLocator.role("textbox", { name });
-const heading = HtmlLocator.role("heading");
-const alert = HtmlLocator.role("alert");
-const slider = HtmlLocator.role("slider");
-const row = (time: string) =>
-  Locator.make(`the bell of ${time}`, (root) =>
-    Locator.elements(root).filter(
-      (node) => node.tag === "li" && Locator.textOf(node).startsWith(time),
-    ),
-  );
-
-const open = Effect.fnUntraced(function* (fake: Fake) {
-  const services = yield* Layer.build(Layer.merge(Genta.layer(fake.bridge), Undated.layer));
-  const play = yield* HtmlPlay.make(App, {}).pipe(Effect.provide(services));
-  const values = (names: RegExp) =>
-    Locator.all(play.root.container, field(names)).map((node) => HtmlLocator.value(node));
-  return Object.assign(play, {
-    fake,
-    /** What the user finds in the list, from top to bottom. */
-    bells: () => values(/^Jam/).map((time, index) => `${time} ${values(/^Nama bel/)[index]}`),
-    fill: Effect.fnUntraced(function* (name: string | RegExp, text: string) {
-      yield* play.focus(field(name));
-      yield* play.type(field(name), text);
-      yield* play.blur(field(name));
-    }),
-    drafts: (day: Weekday) =>
-      fake.commands.flatMap((command) =>
-        command._tag === "SaveDraft"
-          ? [command.week[day].map(({ time, name }) => `${time} ${name}`)]
-          : [],
-      ),
-    sent: () => fake.commands.map(({ _tag }) => _tag),
-  });
-});
 
 /** Types two bells on the first run, and closes the window before a weekday is picked. */
 const typeAndClose = (fake: Fake) =>
@@ -83,19 +56,7 @@ const option = (name: string) =>
     ),
   );
 
-type Fake = ReturnType<typeof makeFakeGenta>;
-
-const refuseInUse = () => Promise.resolve({ _tag: "Refused", why: "in-use" } as const);
 const refuseMalformed = () => Promise.reject(new TypeError("Invalid command"));
-
-const show = (changes: Partial<Snapshot>) =>
-  ({ _tag: "Snapshot", snapshot: snapshotOf(changes) }) as const;
-
-// The storage outlives a page, as it does in the window.
-const Host = Layer.merge(
-  TestGlobalEvents.layer.pipe(Layer.provideMerge(TestHost.layer())),
-  KeyValueStore.layerMemory,
-);
 
 layer(Host, { buildPerTest: true })("App", (it) => {
   describe("today", () => {
@@ -1373,8 +1334,8 @@ layer(Host, { buildPerTest: true })("App", (it) => {
 
     it.effect("says why Genta kept a sound that a bell took meanwhile", () =>
       Effect.gen(function* () {
-        const fake = STATES.soundUnused();
-        const play = yield* openList({ ...fake, bridge: { ...fake.bridge, run: refuseInUse } });
+        const removal = { _tag: "Refused", why: "in-use" } as const;
+        const play = yield* openList(makeFakeGenta(show({}), { files: [SONG], removal }));
         yield* play.click(button("Hapus suara Lagu istirahat"));
         yield* play
           .expect(alert)
