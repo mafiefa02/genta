@@ -1,9 +1,94 @@
 @import "tailwindcss";
+@import "@afiefabd/design/tailwind.css";
+@import "@afiefabd/design/base.css";
 
-:root {
-  color-scheme: light dark;
+/* Genta works without internet, so the font ships inside the app. */
+@font-face {
+  font-family: "Plus Jakarta Sans Variable";
+  font-weight: 200 800;
+  font-display: block;
+  src: url("@fontsource-variable/plus-jakarta-sans/files/plus-jakarta-sans-latin-wght-normal.woff2")
+    format("woff2");
 }
 
-body {
-  @apply bg-white text-neutral-900 dark:bg-neutral-900 dark:text-neutral-100;
+/* A silent bell has to stand out more than the design system's red does in the dark. */
+:root {
+  --alarm: var(--danger-9);
+  --alarm-surface: var(--danger-3);
+}
+.dark {
+  --alarm: var(--danger-11);
+  --alarm-surface: var(--danger-5);
+}
+/* The script that sets `.dark` runs after the first paint, which would flash white. */
+@media (prefers-color-scheme: dark) {
+  :root:not(.dark) {
+    --background: oklch(0.145 0.005 255);
+  }
+}
+@theme inline {
+  --color-alarm: var(--alarm);
+  --color-alarm-surface: var(--alarm-surface);
+}
+
+@utility headline {
+  font-size: 1.75rem;
+  line-height: 1.2;
+  letter-spacing: -0.02em;
+  text-wrap: balance;
+}
+
+@utility callout {
+  font-size: var(--text-xl);
+  line-height: var(--text-xl--line-height);
+}
+
+/* Chromium draws the filled part of a slider only when it is a background. */
+@utility volume {
+  flex: 1;
+  min-width: 0;
+  height: 20px;
+  appearance: none;
+  background: none;
+  &::-webkit-slider-runnable-track {
+    height: 4px;
+    border-radius: 2px;
+    background: linear-gradient(
+      to right,
+      var(--muted-foreground) var(--volume),
+      var(--border) var(--volume)
+    );
+  }
+  &::-webkit-slider-thumb {
+    appearance: none;
+    width: 14px;
+    height: 14px;
+    margin-top: -5px;
+    border-radius: 50%;
+    background: var(--card);
+    box-shadow:
+      0 0 0 1px var(--neutral-8),
+      0 1px 2px oklch(0 0 0 / 20%);
+  }
+  .dark &::-webkit-slider-thumb {
+    background: var(--foreground);
+  }
+}
+
+@layer base {
+  * {
+    scrollbar-width: thin;
+    scrollbar-color: var(--input) transparent;
+  }
+  html,
+  body,
+  #app {
+    height: 100%;
+  }
+  body {
+    font-size: var(--text-base);
+    line-height: 1.25rem;
+    letter-spacing: var(--text-base--letter-spacing);
+    font-variant-numeric: tabular-nums;
+  }
 }
