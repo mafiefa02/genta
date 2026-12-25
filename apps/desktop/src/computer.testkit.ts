@@ -52,6 +52,8 @@ export const makeComputer = Effect.fnUntraced(function* (zone: string, wallClock
     volumes: new Array<number>(),
     warmed: new Array<string>(),
     asked: new Array<string>(),
+    openWindows: 0,
+    mostOpenWindows: 0,
   };
 
   const clock = LocalClock.make({
@@ -73,6 +75,17 @@ export const makeComputer = Effect.fnUntraced(function* (zone: string, wallClock
         );
   });
 
+  const openWindow = Effect.acquireRelease(
+    Effect.sync(() => {
+      computer.openWindows += 1;
+      computer.mostOpenWindows = Math.max(computer.mostOpenWindows, computer.openWindows);
+    }),
+    () =>
+      Effect.sync(() => {
+        computer.openWindows -= 1;
+      }),
+  );
+
   const player = SoundPlayer.of({
     warm: Effect.flatMap(clock.minute, (minute) => {
       computer.warmed.push(minute);
@@ -84,6 +97,7 @@ export const makeComputer = Effect.fnUntraced(function* (zone: string, wallClock
     }),
     ready: Effect.fn("computer.ready")(function* (sound) {
       computer.asked.push(sound ?? BUILT_IN);
+      yield* openWindow;
       yield* Effect.sleep(computer.preparation);
       if (!computer.speaker) return yield* new NoSpeaker();
       if (computer.unplayable.has(sound)) {

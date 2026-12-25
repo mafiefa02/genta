@@ -222,6 +222,23 @@ layer(NodeServices.layer)("Screen", (it) => {
     }),
   );
 
+  it.effect("shows a bell that came due at volume 0 as muted, and still names the next one", () =>
+    Effect.gen(function* () {
+      const { computer, runGenta } = yield* makeComputer(JAKARTA, `${MONDAY} 06:44`);
+      yield* Effect.gen(function* () {
+        yield* publish({ monday: [bell("06:45", "Masuk"), bell("06:47", "Doa")] });
+        yield* run({ _tag: "SetVolume", volume: Volume.make(0) });
+        yield* run({ _tag: "RingNow" });
+        yield* TestClock.adjust("65 seconds");
+        const shown = yield* snapshot;
+        assert.isFalse(shown.muted);
+        assert.strictEqual(shown.next?.name, "Doa");
+        assert.deepStrictEqual(yield* today, ["06:45 Masuk muted", "06:47 Doa coming"]);
+        assert.deepStrictEqual(computer.heard, []);
+      }).pipe(runGenta);
+    }),
+  );
+
   it.effect("ends the mute at midnight", () =>
     Effect.gen(function* () {
       const { runGenta } = yield* makeComputer(JAKARTA, `${MONDAY} 23:59`);
@@ -230,6 +247,21 @@ layer(NodeServices.layer)("Screen", (it) => {
         assert.isTrue((yield* snapshot).muted);
         yield* TestClock.adjust("1 minute");
         assert.isFalse((yield* snapshot).muted);
+      }).pipe(runGenta);
+    }),
+  );
+
+  it.effect("names the next bell of a day that was muted under a wrong date", () =>
+    Effect.gen(function* () {
+      const { runGenta, setWallClock } = yield* makeComputer(JAKARTA, `${TUESDAY} 06:00`);
+      yield* Effect.gen(function* () {
+        yield* publish({ tuesday: [bell("06:45")] });
+        yield* run({ _tag: "SetMuted", muted: true });
+        // The timers stand still, so no look has seen the new date.
+        yield* setWallClock(`${MONDAY} 07:00`);
+        const shown = yield* snapshot;
+        assert.isFalse(shown.muted);
+        assert.strictEqual(shown.next?.minute, `${TUESDAY} 06:45`);
       }).pipe(runGenta);
     }),
   );

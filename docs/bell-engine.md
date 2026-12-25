@@ -25,7 +25,7 @@ A stored future would have to be corrected after every publish and every clock c
 | `rang`        | The sound played to its end.                                                                                      |
 | `interrupted` | The sound was cut. Genta quit, the power failed, another bell took over, or the user stopped it or muted the day. |
 | `failed`      | The sound could not start or finish after the claim. `problem` says why.                                          |
-| `muted`       | Its minute came on a muted day. It made no sound, and it never will.                                              |
+| `muted`       | Its minute came on a muted day, or its turn came at volume 0. It made no sound, and it never will.                |
 
 Only a `waiting` ring can be claimed, and no claimed or `muted` ring returns to `waiting` or `withdrawn`. So a bell never rings twice, even when the power fails during a bell. The cost is one lost bell when Genta dies between the claim and the sound. That ring is recorded as `interrupted`.
 
@@ -47,7 +47,7 @@ Genta looks at the clock at every full minute, and at least every five seconds. 
 At each look, Genta does three things:
 
 1. **Catches up.** For each minute since the last look, up to the current one, it writes a `waiting` ring for every bell of the live week in that minute, or a `muted` one on a [muted day](#muting-a-day). A minute that already has rings follows the rules in [When the clock changes](#when-the-clock-changes). It goes back 31 days at most, so the bells of a day when the computer was off are recorded as missed. The first run starts at the current minute.
-2. **Warms the player** when the next minute has a bell that is not muted. It does this once for each such minute, because each call may open a window.
+2. **Warms the player** when the next minute has a bell that is not muted and the volume is not 0. It does this once for each such minute, because each call may open a window.
 3. **Rings** each `waiting` ring of the current minute, in order. A bell cuts off a bell of another minute that is still playing.
 
 The look never waits for the player, so a player that hangs cannot stop the clock. A new bell does wait until every older sound has stopped, so two bells never play at once.
@@ -80,10 +80,11 @@ In both cases, Genta goes on from the position that was set aside, as if the clo
 
 ## Ringing one bell
 
-1. Ask the player for the sound with `ready`. When the file is missing or damaged, use the bell that ships with Genta. When nothing can play, note the problem on the ring and go on to the next ring of the minute.
-2. Read the clock again. When the minute is over, leave the ring `waiting`. It was missed.
-3. Claim the ring: one `UPDATE` from `waiting` to `ringing`, committed with `synchronous = FULL`. The claim also replaces the problem. It writes `sound-unplayable` when the bell that ships with Genta stands in, and clears the problem otherwise.
-4. Play, then record `rang`, `failed`, or `interrupted`. No interrupt may fall between the claim and that record without the record being written. Nothing is tried twice after the claim.
+1. Read the volume and the clock. When the minute is over, leave the ring `waiting`. It was missed. At volume 0, record the ring as `muted` and go on to the next ring of the minute. [Volume 0](#volume-0) says more.
+2. Ask the player for the sound with `ready`. When the file is missing or damaged, close its window and use the bell that ships with Genta. When nothing can play, note the problem on the ring and go on to the next ring of the minute.
+3. Do step 1 again, because the player can take seconds to get ready.
+4. Claim the ring: one `UPDATE` from `waiting` to `ringing`, committed with `synchronous = FULL`. The claim also replaces the problem. It writes `sound-unplayable` when the bell that ships with Genta stands in, and clears the problem otherwise.
+5. Play, then record `rang`, `failed`, or `interrupted`. No interrupt may fall between the claim and that record without the record being written. Nothing is tried twice after the claim.
 
 When some rings of the minute still wait after each had its turn, Genta waits two seconds and tries those again, while the clock shows the minute. So a bell that cannot play does not silence another bell in its minute, and each of them carries its own problem.
 
@@ -96,16 +97,26 @@ When a look finds that nothing has its turn to play, every `ringing` ring become
 - Like a publish, a mute first catches up. A bell that was missed before the mute stays missed.
 - Bells of the current minute that still wait become `muted` at once. A scheduled bell that is ringing is cut and recorded as `interrupted`. A bell that was rung by hand plays on.
 - An unmute lets later bells ring. A bell that was already recorded as `muted` stays so.
-- The mute ends with its date, because the next day has another date. It survives a restart. When the computer is off for the rest of the day, the next start records the bells of that day as `muted`.
+- The mute ends with its date, because the next day has another date. A mute for a past date changes nothing. It survives a restart. When the computer is off for the rest of the day, the next start records the bells of that day as `muted`.
 - **A publish on a muted day** changes the bells, not the mute. The new bells of that day are muted too.
-- **A clock that is set to another day** leaves the mute where it was. The bells of the other day ring. When the clock comes back to the muted date, the day is still muted.
+- **A clock that is set to a later day** leaves the mute where it was. The bells of the later day ring. When the clock comes back to the muted date, the day is still muted.
+- **A clock that is set to an earlier day** drops the mute. A screen can mute only today, so a mute for a date that is still to come means that the clock was wrong then or is wrong now. The mute would silence that whole day, and no screen would show it before. Genta drops it in the same transaction as the catch-up. Bells that were already recorded as `muted` stay so.
 - **A clock that is set back within the muted day** changes nothing for a `muted` ring. A `withdrawn` ring becomes `muted` when its minute comes again. In a past minute it becomes `waiting` as on any other day, so it still shows as missed.
+
+## Volume 0
+
+At volume 0, nobody can hear a bell. So a bell whose turn comes at volume 0 makes no sound, opens no window, and is recorded as `muted`. This is one `UPDATE` from `waiting` to `muted`, so the ring can never be claimed, not even when its minute comes again.
+
+- Genta reads the volume when the turn of the bell comes, and again when the player is ready. A bell that is still to come rings when the user turns the volume up in time.
+- Volume 0 changes only bells that get their turn. A bell that passed while the computer was off is missed.
+- A sound that already plays goes on at its old volume, as with every change of the volume. A bell that comes due at volume 0 still takes the turn, so it cuts a bell of an earlier minute or a sound by hand.
+- Volume 0 has no end date. It stays until the user changes it.
 
 ## Ringing by hand
 
 `ringNow` plays the bell that ships with Genta. It is no bell of the live week, so it reads and writes no ring, and it works on a muted day.
 
-It takes its turn like a minute with bells does. One permit covers both, so two sounds never play at once. A bell that is due takes the turn away, and waits until the sound by hand has stopped. `ringNow` never takes the turn from anything. While a minute still has its turn, or another sound by hand plays, it does nothing.
+It takes its turn like a minute with bells does. One permit covers both, so two sounds never play at once. A bell that is due takes the turn away, and waits until the sound by hand has stopped. `ringNow` never takes the turn from anything. While a minute still has its turn, or another sound by hand plays, it does nothing. It also does nothing at volume 0, and opens no window.
 
 `stop` ends the turn and waits until the sound has stopped. A scheduled bell is recorded as `interrupted`. When its minute has another bell that still waits, the next look rings that one, at most five seconds later.
 
@@ -117,7 +128,7 @@ It takes its turn like a minute with bells does. One permit covers both, so two 
 
 - The rings of a date, each with a status. The status adds `missed` to the states above.
 - For today, the bells still to come, worked out from the live week. These are the bells after the saved position, so a bell that the engine could not record yet stays in this list. A minute that already rang is left out.
-- `overview`: the same rings and bells for today, the next bell that will ring, the live week, the mute, and the volume, at one reading of the clock. It never writes.
+- `overview`: the same rings and bells for today, the next bell, the live week, the mute, and the volume, at one reading of the clock. It never writes.
 - `health`: working, or failing since when and why. It does not remember a failure that is over. A screen that wants to show one needs the last failure to be stored first.
 
 ## Limits
@@ -131,9 +142,10 @@ It takes its turn like a minute with bells does. One permit covers both, so two 
 - Genta sees the clock only when it looks. When the clock is set back and then forward again between two looks, Genta does not notice. A bell whose minute came back only in that time does not ring, and nothing new is recorded for it.
 - When a sound does not stop after Genta cut it, every later bell is missed until it does stop.
 - Genta remembers one muted date. After a mute on Tuesday, a clock that is set back to a muted Monday finds a Monday that is not muted.
-- A mute under a wrong date ends when the clock is corrected to another date. The bells of the true date ring.
-- When the clock was wrongly ahead on a muted day, the bells up to that time are recorded as `muted`. They stay silent after the correction, even when the user unmutes the day.
-- A bell at volume 0 is recorded as `rang`.
+- A mute under a wrong date does not reach the true date. The bells of the true date ring.
+- A mute under the true date is lost when the clock is set to an earlier date, even for a few seconds. When the clock comes back to the muted date, the later bells of that day ring. Genta cannot know which of the two dates was wrong, and a day that is silent without a sign is worse.
+- When the clock was wrongly ahead on a muted day, the bells up to that time are recorded as `muted`. They stay silent after the correction, even when the user unmutes the day. The same holds for a bell that came due at volume 0 under a wrong clock.
+- When the clock is set back over a minute with a `muted` ring, and a publish then adds a bell to that minute, the new bell does not ring. It shows as missed, not as muted.
 - The second of two bells in a minute is missed when the first one plays past the end of the minute.
 
 ## Sound
@@ -147,8 +159,8 @@ Genta has its own volume, from 0 to 100, on top of the volume of Windows. The da
 Only a page can ask Chromium for the list of speakers, so every look for the speaker opens a hidden window and closes it again. [speakerWatch.ts](../apps/desktop/src/bells/speakerWatch.ts) keeps the answer as `present`, `absent`, or `unknown`. It learns in two ways:
 
 - **From the bells.** The warm-up in the minute before a bell, every attempt to ready a sound, and the end of a sound all tell whether a speaker is there. These windows open anyway.
-- **On its own, while someone asks.** The engine answers `speaker` at once with what it knows. When that is old, it also looks in the background. A `present` is old after one minute. An `absent` or `unknown` is old after ten seconds, because someone may be connecting the speaker right now. It never looks while a sound plays.
+- **On its own, while someone asks.** The engine answers `speaker` at once with what it knows. When that is old, it also looks in the background. A `present` is old after one minute. An `absent` or `unknown` is old after ten seconds, because someone may be connecting the speaker right now. It never looks while a sound plays. The answer is `present` then, because a sound that plays proves a speaker.
 
-An answer that is one more minute older becomes `unknown`. Nobody asks while no window is open, so Genta in the tray looks only for its bells.
+An answer that is one more minute older becomes `unknown`. After a sound, the time counts from its end, also when the sound was cut. Nobody asks while no window is open, so Genta in the tray looks only for its bells.
 
 A look costs a window of about 22 MB for a moment. The first look after a start also starts Chromium's audio and video capture services. They take about 23 MB and stay until Genta quits. The first bell of the day starts them too, so an open screen only brings that cost forward. On a day without bells, the open screen adds it. PR #3 has the measurements.
