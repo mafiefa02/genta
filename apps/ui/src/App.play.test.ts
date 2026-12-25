@@ -567,7 +567,7 @@ layer(Host, { buildPerTest: true })("App", (it) => {
       }),
     );
 
-    it.effect("keeps a time that it cannot read, and says how to write one", () =>
+    it.effect("keeps a time that does not exist, and says which times do", () =>
       Effect.gen(function* () {
         const play = yield* edit();
         const time = field("Jam Selesai");
@@ -575,7 +575,9 @@ layer(Host, { buildPerTest: true })("App", (it) => {
         yield* play.type(time, "25.00");
         yield* play.expect(alert).toBeAbsent();
         yield* play.blur(time);
-        yield* play.expect(alert).toHaveText("Tulis jam seperti 07.30.");
+        yield* play
+          .expect(alert)
+          .toHaveText("Jam “25.00” tidak ada. Tulis dari 00.00 sampai 23.59.");
         yield* play.expect(time).toHaveValue("25.00");
         yield* play.expect(time).toHaveAttribute("aria-invalid", "true");
         yield* play.expect(time).toHaveAttribute("aria-describedby", "editor-note");
@@ -583,7 +585,7 @@ layer(Host, { buildPerTest: true })("App", (it) => {
         yield* play.expect(time).toBeFocused();
         assert.deepStrictEqual(play.sent(), []);
         yield* play.type(time, "16.4");
-        yield* play.expect(alert).toHaveText("Tulis jam seperti 07.30.");
+        yield* play.expect(alert).toHaveText("Jam “16.4” tidak terbaca. Tulis seperti 07.30.");
         yield* play.type(time, "16.45");
         yield* play.expect(alert).toBeAbsent();
         yield* play.blur(time);
@@ -600,7 +602,16 @@ layer(Host, { buildPerTest: true })("App", (it) => {
         yield* play.press("Enter");
         yield* play.expect(field("Jam Selesai")).toBeFocused();
         yield* play.expect(field("Jam Selesai")).toHaveValue("7.5");
-        yield* play.expect(alert).toHaveText("Tulis jam seperti 07.30.");
+        yield* play.expect(alert).toHaveText("Jam “7.5” tidak terbaca. Tulis seperti 07.30.");
+      }),
+    );
+
+    it.effect("asks for the time again when the user empties the field", () =>
+      Effect.gen(function* () {
+        const play = yield* edit();
+        yield* play.fill("Jam Selesai", " ");
+        yield* play.expect(alert).toHaveText("Isi jam untuk “Selesai”.");
+        yield* play.expect(field("Jam Selesai")).toHaveAttribute("aria-invalid", "true");
       }),
     );
 

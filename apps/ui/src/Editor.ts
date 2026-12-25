@@ -261,6 +261,8 @@ const bellRow = EditorDef.fragment((h, model: EditorModel, row: Editing.Row, isW
         .attrs({
           placeholder: "Jam",
           inputmode: "decimal",
+          // The bar at the bottom quotes what it cannot read.
+          maxlength: "20",
           "aria-label": `Jam ${name || "bel baru"}`,
           "aria-invalid": isWrong ? "true" : undefined,
           "aria-describedby": isWrong ? "editor-note" : undefined,
@@ -320,9 +322,7 @@ const settle = (model: EditorModel) => {
   const { editing, needsTime } = commit(model);
   const wasMistyped = (id: number) =>
     model.editing.rows.some((row) => row.id === id && row.mistyped !== null);
-  const mistyped = editing.rows
-    .filter((row) => row.mistyped !== null && wasMistyped(row.id))
-    .map(({ id }) => id);
+  const mistyped = editing.rows.filter((row) => row.mistyped !== null && wasMistyped(row.id));
   return { editing, needsTime, mistyped };
 };
 type Settled = ReturnType<typeof settle>;
@@ -330,15 +330,25 @@ type Settled = ReturnType<typeof settle>;
 const askForTime = ({ name }: Editing.Row) =>
   name === "" ? "Isi jam bel ini." : `Isi jam untuk “${name}”.`;
 
+/** Quotes the text, because the field can be out of sight in a long list. */
+const aboutMistyped = (row: Editing.Row) => {
+  const typed = row.mistyped?.trim() ?? "";
+  if (typed === "") return askForTime(row);
+  return Editing.isNoSuchTime(typed)
+    ? `Jam “${typed}” tidak ada. Tulis dari 00.00 sampai 23.59.`
+    : `Jam “${typed}” tidak terbaca. Tulis seperti 07.30.`;
+};
+
 const footer = EditorDef.fragment((h, model: EditorModel, settled: Settled) => {
   const { editing, needsTime, mistyped } = settled;
   const { live } = h.props;
+  const [wrong] = mistyped;
   const late = editing.rows.find((row) => row.id === needsTime);
   const isFirst = WEEKDAYS.every((day) => live[day].length === 0);
   const isEmpty = isFirst && !Editing.hasBells(editing);
   const isChanged = Editing.isChanged(editing, live);
   const note = () => {
-    if (mistyped.length > 0) return Alert(h).children("Tulis jam seperti 07.30.");
+    if (wrong !== undefined) return Alert(h).children(aboutMistyped(wrong));
     if (late !== undefined) return Alert(h).children(askForTime(late));
     if (model.failure !== null) return Alert(h).children(aboutFailure(model.failure));
     if (isEmpty) return null;
@@ -391,7 +401,7 @@ export const Editor = EditorDef.make({
     const canClear = Editing.hasBells(model.editing);
     const settled = settle(model);
     const isWrong = ({ id }: Editing.Row) =>
-      settled.needsTime === id || settled.mistyped.includes(id);
+      settled.needsTime === id || settled.mistyped.some((row) => row.id === id);
     return h.section
       .ref(Panel)
       .attrs({ "aria-label": "Ubah bel", tabindex: "-1" })

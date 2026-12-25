@@ -43,13 +43,19 @@ export const sameWeek = Schema.toEquivalence(Week);
 
 const NAMELESS = "Bel";
 
+const HOUR_AND_MINUTE = /^(\d{1,2})(?:[.,: ]?(\d{2}))?$/;
+
 /** Reads `7`, `730`, `0730` and `7.30`. The number pad of an Indonesian keyboard types a comma. */
 export const parseTime = (typed: string): LocalTime | undefined => {
-  const match = /^(\d{1,2})(?:[.,: ]?(\d{2}))?$/.exec(typed.trim());
+  const match = HOUR_AND_MINUTE.exec(typed.trim());
   if (match === null) return undefined;
   const [, hour = "", minute = "00"] = match;
   return Option.getOrUndefined(LocalTime.makeOption(`${hour.padStart(2, "0")}:${minute}`));
 };
+
+/** Whether the text is written like a time, such as `25.00`, but no clock shows it. */
+export const isNoSuchTime = (typed: string) =>
+  HOUR_AND_MINUTE.test(typed.trim()) && parseTime(typed) === undefined;
 
 /** An untouched new row. It is not a bell yet. */
 export const isBlank = (row: Row) => row.suggested && row.name === "" && row.mistyped === null;
