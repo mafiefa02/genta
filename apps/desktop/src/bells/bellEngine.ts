@@ -40,7 +40,8 @@ export class BellEngine extends Context.Service<
     readonly sounding: Effect.Effect<boolean>;
     /**
      * Plays the bell that ships with Genta, and ends when the sound has started. It is no bell of
-     * the week, so nothing records it. It does nothing while another bell has its turn.
+     * the week, so nothing records it. It does nothing at volume 0, or while another bell has its
+     * turn.
      */
     readonly ringNow: Effect.Effect<void, PlayerError | RecordError>;
     /**
@@ -113,20 +114,32 @@ export class BellEngine extends Context.Service<
           ),
         );
 
+      /** The volume for a ring that may sound now. At volume 0, the ring ends as `muted`. */
+      const audibleVolume = Effect.fnUntraced(function* (ring: Ring) {
+        const volume = yield* record.volume;
+        if ((yield* clock.minute) !== ring.minute) return Option.none();
+        if (volume > 0) return Option.some(volume);
+        yield* record.mute(ring);
+        return Option.none();
+      });
+
       const ringBell = Effect.fn("BellEngine.ringBell")(function* (ring: Ring) {
+        // A bell that nobody will hear must not open a window.
+        if (Option.isNone(yield* audibleVolume(ring))) return;
         const prepared = yield* Effect.result(prepare(ring.sound));
         if (Result.isFailure(prepared)) {
           yield* record.note(ring, PROBLEMS[prepared.failure._tag]);
           return;
         }
         const { play, problem } = prepared.success;
-        const volume = yield* record.volume;
-        if ((yield* clock.minute) !== ring.minute) return;
+        // The player can take seconds to get ready, and the user can turn the volume down meanwhile.
+        const volume = yield* audibleVolume(ring);
+        if (Option.isNone(volume)) return;
 
         yield* Effect.uninterruptibleMask((restore) =>
           Effect.gen(function* () {
             if (!(yield* record.claim(ring, problem))) return;
-            const state = yield* restore(soundOut(play(volume))).pipe(
+            const state = yield* restore(soundOut(play(volume.value))).pipe(
               Effect.matchCauseEffect({
                 onSuccess: () => Effect.succeed("rang" as const),
                 onFailure: (cause) =>
@@ -170,6 +183,7 @@ export class BellEngine extends Context.Service<
 
       const ringByHand = Effect.fn("BellEngine.ringByHand")(
         function* (started: Deferred.Deferred<void, PlayerError | RecordError>) {
+          if ((yield* record.volume) === 0) return;
           const { play } = yield* ready(null);
           const volume = yield* record.volume;
           yield* soundOut(Effect.andThen(Deferred.succeed(started, undefined), play(volume))).pipe(

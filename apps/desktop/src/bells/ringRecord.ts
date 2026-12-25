@@ -127,6 +127,7 @@ export class RingRecord extends Context.Service<
       {
         readonly minute: LocalMinute;
         readonly waiting: ReadonlyArray<Ring>;
+        /** The next minute has a bell that makes a sound, as far as Genta knows now. */
         readonly bellNextMinute: boolean;
       },
       RecordError
@@ -134,6 +135,8 @@ export class RingRecord extends Context.Service<
     readonly waiting: (minute: LocalMinute) => Effect.Effect<ReadonlyArray<Ring>, RecordError>;
     /** Says why a waiting ring has not rung yet. */
     readonly note: (ring: Ring, problem: Problem) => Effect.Effect<void, SqlError.SqlError>;
+    /** Closes a waiting ring that came due at volume 0. Nobody can claim it after that. */
+    readonly mute: (ring: Ring) => Effect.Effect<void, SqlError.SqlError>;
     /** Succeeds with `true` for one caller only. The sound may start only after that. */
     readonly claim: (
       ring: Ring,
@@ -151,7 +154,7 @@ export class RingRecord extends Context.Service<
     ) => Effect.Effect<void, RecordError | Cause.NoSuchElementError>;
     /** Mutes the bells of today that have not been claimed, or lets the later ones ring again. */
     readonly setMuted: (muted: boolean) => Effect.Effect<void, RecordError>;
-    /** Every sound that starts from now on plays at it. */
+    /** Every sound that starts from now on plays at it. At 0, a bell that comes due is muted. */
     readonly volume: Effect.Effect<Volume, RecordError>;
     readonly setVolume: (volume: Volume) => Effect.Effect<void, SqlError.SqlError>;
     readonly liveWeek: Effect.Effect<Week, RecordError>;
@@ -240,6 +243,7 @@ export class RingRecord extends Context.Service<
           position,
           return_to: setAside,
           muted_on: mutedOn,
+          volume,
         } = yield* readEngine;
 
         if (now !== position) {
@@ -283,9 +287,11 @@ export class RingRecord extends Context.Service<
         return {
           minute: now,
           waiting: yield* waiting(now),
-          bellNextMinute: bellsBetween(week, now, addMinutes(now, 1)).some(
-            ({ minute }) => dateOf(minute) !== mutedOn,
-          ),
+          bellNextMinute:
+            volume > 0 &&
+            bellsBetween(week, now, addMinutes(now, 1)).some(
+              ({ minute }) => dateOf(minute) !== mutedOn,
+            ),
         };
       }).pipe(sql.withTransaction);
 
@@ -325,6 +331,9 @@ export class RingRecord extends Context.Service<
         // for a speaker costs one write and not thirty.
         note: (ring, problem) =>
           sql`UPDATE ring SET problem = ${problem} WHERE id = ${ring.id} AND state = 'waiting' AND problem IS NOT ${problem}`,
+
+        mute: (ring) =>
+          sql`UPDATE ring SET state = 'muted', problem = NULL WHERE id = ${ring.id} AND state = 'waiting'`,
 
         claim: (ring, problem) =>
           Effect.map(

@@ -222,6 +222,23 @@ layer(NodeServices.layer)("Screen", (it) => {
     }),
   );
 
+  it.effect("shows a bell that came due at volume 0 as muted, and still names the next one", () =>
+    Effect.gen(function* () {
+      const { computer, runGenta } = yield* makeComputer(JAKARTA, `${MONDAY} 06:44`);
+      yield* Effect.gen(function* () {
+        yield* publish({ monday: [bell("06:45", "Masuk"), bell("06:47", "Doa")] });
+        yield* run({ _tag: "SetVolume", volume: Volume.make(0) });
+        yield* run({ _tag: "RingNow" });
+        yield* TestClock.adjust("65 seconds");
+        const shown = yield* snapshot;
+        assert.isFalse(shown.muted);
+        assert.strictEqual(shown.next?.name, "Doa");
+        assert.deepStrictEqual(yield* today, ["06:45 Masuk muted", "06:47 Doa coming"]);
+        assert.deepStrictEqual(computer.heard, []);
+      }).pipe(runGenta);
+    }),
+  );
+
   it.effect("ends the mute at midnight", () =>
     Effect.gen(function* () {
       const { runGenta } = yield* makeComputer(JAKARTA, `${MONDAY} 23:59`);
