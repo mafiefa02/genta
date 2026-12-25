@@ -260,6 +260,15 @@ importers:
 
   apps/ui:
     dependencies:
+      '@afiefabd/design':
+        specifier: 0.3.1
+        version: 0.3.1
+      '@fontsource-variable/plus-jakarta-sans':
+        specifier: 5.3.1
+        version: 5.3.1
+      '@genta/desktop':
+        specifier: workspace:*
+        version: link:../desktop
       effect:
         specifier: 'catalog:'
         version: 4.2.2
@@ -300,6 +309,10 @@ importers:
         version: 1.11.1(@types/node@24.12.4)(@vitest/ui@5.1.2)(jiti@2.7.0)(yaml@2.9.1)
 
 packages:
+
+  '@afiefabd/design@0.3.1':
+    resolution: {integrity: sha512-aKLB66Epw54sadXCy44mmITq83H6aulu+sLb7ZAia1ZsoQUUWr5szKOGMmYBwJ5JnEtmYSHPKzhsnA95xvAnOg==}
+    hasBin: true
 
   '@babel/code-frame@7.29.20':
     resolution: {integrity: sha512-ftjFDL2cqMzvvK/x59SijatQjZM4E3T3bPdE7SyLerjEKvoVwQ6KZHGNqadPM75GWCIWNf6oH5HhF+0zP1bVIA==}
@@ -431,6 +444,9 @@ packages:
 
   '@emnapi/wasi-threads@2.2.0':
     resolution: {integrity: sha512-JP7OYH38Q7+pyTAe14raZHLQIK7BDKbdwji+Xi3pcd/6QkJYQH3SX4wu6EplGrGJWRepoNzedfm0G3B9Z4e9Rw==}
+
+  '@fontsource-variable/plus-jakarta-sans@5.3.1':
+    resolution: {integrity: sha512-gAU0yNCltN+rvUKNdc5KkVfI8fli4yNd9LFvxQd+EQ7qArbV9CmcfrrDQMZvKYQat6XDqpQSOVZr0OKOJopqEg==}
 
   '@isaacs/fs-minipass@4.0.1':
     resolution: {integrity: sha512-wgm9Ehl2jpeqP3zw/7mo3kRHFp5MEDhqAdwy1fTGkHAwnkGOVsgpvQhL8B5n1qlb01jV3n/bI0ZfZp5lWA1k4w==}
@@ -2859,6 +2875,8 @@ packages:
 
 snapshots:
 
+  '@afiefabd/design@0.3.1': {}
+
   '@babel/code-frame@7.29.20':
     dependencies:
       '@babel/helper-validator-identifier': 7.29.20
@@ -3039,6 +3057,8 @@ snapshots:
     dependencies:
       tslib: 2.9.1
     optional: true
+
+  '@fontsource-variable/plus-jakarta-sans@5.3.1': {}
 
   '@isaacs/fs-minipass@4.0.1':
     dependencies:
