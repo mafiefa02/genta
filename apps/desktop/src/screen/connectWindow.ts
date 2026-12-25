@@ -22,7 +22,7 @@ export const makeConnectWindow = Effect.gen(function* () {
   const link = yield* makeWindowLink;
   // A command outlives its window, because a user may save and close at once.
   const runCommand = yield* FiberSet.makeRuntimePromise();
-  const forkUpdates = yield* FiberSet.makeRuntime();
+  const fork = yield* FiberSet.makeRuntime();
 
   return (window: Electron.BrowserWindow) => {
     const { webContents } = window;
@@ -31,7 +31,7 @@ export const makeConnectWindow = Effect.gen(function* () {
     const closed = new AbortController();
     window.once("closed", () => {
       closed.abort();
-      void runCommand(link.close);
+      fork(link.close);
     });
     const oneFileWindow = Semaphore.makeUnsafe(1);
     const chooseFile = oneFileWindow
@@ -45,7 +45,7 @@ export const makeConnectWindow = Effect.gen(function* () {
 
     webContents.ipc.on("subscribe", ({ senderFrame, ports: [port] }) => {
       if (port === undefined || !isOwnPage(senderFrame)) return;
-      const updates = forkUpdates(
+      const updates = fork(
         link.sendUpdates((update) => port.postMessage(update)),
         { signal: closed.signal },
       );
