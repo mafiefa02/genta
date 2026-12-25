@@ -146,6 +146,7 @@ const SCHOOL = ScheduleId.make("school");
 
 export const save = Effect.fnUntraced(function* (
   week: Partial<Record<Weekday, ReadonlyArray<Bell>>>,
+  usualSound: Sound = null,
 ) {
   const schedules = yield* Schedules;
   yield* Effect.all(
@@ -156,14 +157,16 @@ export const save = Effect.fnUntraced(function* (
   yield* schedules.saveSchedule({
     id: SCHOOL,
     name: "Reguler",
+    sound: usualSound,
     ...everyDay((day) => DayPlanId.make(day)),
   });
 });
 
 export const publish = Effect.fnUntraced(function* (
   week: Partial<Record<Weekday, ReadonlyArray<Bell>>>,
+  usualSound: Sound = null,
 ) {
-  yield* save(week);
+  yield* save(week, usualSound);
   yield* (yield* RingRecord).publish(SCHOOL);
 });
 

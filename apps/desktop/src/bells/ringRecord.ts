@@ -21,7 +21,7 @@ import {
   toMinute,
   weekdayOf,
 } from "./localTime.ts";
-import { type Bell, type ScheduleId, Week } from "./schedule.ts";
+import { RingingWeek, type ScheduleId, toRingingWeek, Week, type WeekPlan } from "./schedule.ts";
 import { Schedules } from "./schedules.ts";
 import { Problem, Sound, Volume } from "./soundPlayer.ts";
 
@@ -53,7 +53,11 @@ const WeekJson = Schema.fromJsonString(Week);
 const encodeWeek = Schema.encodeEffect(WeekJson);
 
 const EngineRow = Schema.Struct({
-  live_week: WeekJson,
+  /** The week that rings. A publish works out which sound each bell plays. */
+  live_week: Schema.fromJsonString(RingingWeek),
+  /** The live week as the user edited it. The engine never rings by it. */
+  published_week: WeekJson,
+  usual_sound: Sound,
   /** The last minute that has been caught up. It is `null` until the first look. */
   position: Schema.NullOr(LocalMinute),
   /** The position before the clock jumped by more than `HISTORY_DAYS`. */
@@ -64,7 +68,7 @@ const EngineRow = Schema.Struct({
 });
 type EngineRow = typeof EngineRow.Type;
 
-type ComingBell = Pick<Bell, "name" | "sound"> & { readonly minute: LocalMinute };
+type ComingBell = Pick<Ring, "minute" | "name" | "sound">;
 
 type RingStatus = Exclude<RingState, "withdrawn"> | "missed";
 
@@ -87,10 +91,15 @@ type Overview = {
   readonly today: Day;
   /** The first bell of the next seven days that has not had its minute and is not muted. */
   readonly next: Pick<ComingBell, "minute" | "name"> | null;
-  readonly liveWeek: Week;
+  readonly live: WeekPlan;
   readonly muted: boolean;
   readonly volume: Volume;
 };
+
+const planOf = ({ published_week, usual_sound }: EngineRow): WeekPlan => ({
+  week: published_week,
+  usualSound: usual_sound,
+});
 
 const earliest = Order.min<LocalMinute>(Order.String);
 const latest = Order.max<LocalMinute>(Order.String);
@@ -110,7 +119,7 @@ const muteAt = ({ muted_on }: EngineRow, now: LocalMinute) =>
   muted_on !== null && muted_on <= dateOf(now) ? muted_on : null;
 
 /** The bells of the week in the minutes after `after`, up to and including `until`. */
-const bellsBetween = (week: Week, after: LocalMinute, until: LocalMinute) => {
+const bellsBetween = (week: RingingWeek, after: LocalMinute, until: LocalMinute) => {
   const found: Array<ComingBell> = [];
   for (let date = dateOf(after); date <= dateOf(until); date = addDays(date, 1)) {
     for (const { time, name, sound } of week[weekdayOf(date)]) {
@@ -157,7 +166,7 @@ export class RingRecord extends Context.Service<
     ) => Effect.Effect<void, SqlError.SqlError>;
     /** Closes the rings that a crash or a failed write left as `ringing`. */
     readonly interruptRinging: Effect.Effect<void, SqlError.SqlError>;
-    /** Makes the schedule live from the next minute on. */
+    /** Makes the schedule and its usual sound live from the next minute on. */
     readonly publish: (
       id: ScheduleId,
     ) => Effect.Effect<void, RecordError | Cause.NoSuchElementError>;
@@ -166,7 +175,8 @@ export class RingRecord extends Context.Service<
     /** Every sound that starts from now on plays at it. At 0, a bell that comes due is muted. */
     readonly volume: Effect.Effect<Volume, RecordError>;
     readonly setVolume: (volume: Volume) => Effect.Effect<void, SqlError.SqlError>;
-    readonly liveWeek: Effect.Effect<Week, RecordError>;
+    /** What the last publish made live, as the user edited it. */
+    readonly live: Effect.Effect<WeekPlan, RecordError>;
     /** It never writes. */
     readonly overview: Effect.Effect<Overview, RecordError>;
     readonly day: (date: LocalDate) => Effect.Effect<Day, RecordError>;
@@ -359,8 +369,10 @@ export class RingRecord extends Context.Service<
 
         publish: Effect.fn("RingRecord.publish")(function* (id) {
           yield* catchUp;
-          const week = yield* encodeWeek(yield* schedules.week(id));
-          yield* sql`UPDATE engine SET live_week = ${week}`;
+          const plan = yield* schedules.weekPlan(id);
+          const live = yield* encodeWeek(toRingingWeek(plan));
+          const published = yield* encodeWeek(plan.week);
+          yield* sql`UPDATE engine SET live_week = ${live}, published_week = ${published}, usual_sound = ${plan.usualSound}`;
         }, sql.withTransaction),
 
         // Like a publish, it first records the bells that passed before it.
@@ -375,7 +387,7 @@ export class RingRecord extends Context.Service<
         volume: Effect.map(readEngine, ({ volume }) => volume),
         setVolume: (volume) => sql`UPDATE engine SET volume = ${volume}`,
 
-        liveWeek: Effect.map(readEngine, ({ live_week }) => live_week),
+        live: Effect.map(readEngine, planOf),
 
         overview: Effect.gen(function* () {
           const now = yield* clock.minute;
@@ -397,7 +409,7 @@ export class RingRecord extends Context.Service<
             minute: now,
             today,
             next: next ?? null,
-            liveWeek: engine.live_week,
+            live: planOf(engine),
             muted: mutedOn === date,
             volume: engine.volume,
           };

@@ -60,11 +60,25 @@ const addMute = Effect.gen(function* () {
   yield* sql`ALTER TABLE engine ADD COLUMN muted_on TEXT`;
 });
 
+/**
+ * `live_week` keeps only sounds that can play. `published_week` is the same week as the user edited
+ * it, and it says which bells follow the usual sound.
+ */
+const addUsualSound = Effect.gen(function* () {
+  const sql = yield* SqlClient.SqlClient;
+  yield* sql`ALTER TABLE schedule ADD COLUMN sound TEXT`;
+  yield* sql`ALTER TABLE engine ADD COLUMN usual_sound TEXT`;
+  yield* sql`ALTER TABLE engine ADD COLUMN published_week TEXT NOT NULL DEFAULT '{}'`;
+  // The bells without a sound had the bell that ships with Genta, and so has the first usual sound.
+  yield* sql`UPDATE engine SET published_week = live_week`;
+});
+
 const migrations = SqliteMigrator.layer({
   loader: SqliteMigrator.fromRecord({
     "0001_create_tables": createTables,
     "0002_add_volume": addVolume,
     "0003_add_mute": addMute,
+    "0004_add_usual_sound": addUsualSound,
   }),
 });
 

@@ -8,7 +8,7 @@ import * as SqlClient from "effect/sql/SqlClient";
 import { BellEngine } from "../bells/bellEngine.ts";
 import { timeOf } from "../bells/localTime.ts";
 import { type Day, type RecordError, RingRecord } from "../bells/ringRecord.ts";
-import { ScheduleId } from "../bells/schedule.ts";
+import { ScheduleId, type WeekPlan } from "../bells/schedule.ts";
 import { Schedules } from "../bells/schedules.ts";
 import { type PlayerError, PROBLEMS } from "../bells/soundPlayer.ts";
 import { Command, CommandFailed, type Snapshot } from "./contract.ts";
@@ -50,13 +50,15 @@ export class Screen extends Context.Service<
       const record = yield* RingRecord;
       const schedules = yield* Schedules;
 
+      // Until the user saves a draft, there is nothing that differs from the live week.
+      const draftOver = (live: WeekPlan) =>
+        Effect.catchTags(schedules.weekPlan(DRAFT), {
+          NoSuchElementError: () => Effect.succeed(live),
+        });
+
       const readSaved = Effect.gen(function* () {
         const overview = yield* record.overview;
-        // Until the user saves a draft, there is nothing that differs from the live week.
-        const draft = yield* Effect.catchTags(schedules.week(DRAFT), {
-          NoSuchElementError: () => Effect.succeed(overview.liveWeek),
-        });
-        return { ...overview, draft };
+        return { ...overview, draft: yield* draftOver(overview.live) };
       }).pipe(
         sql.withTransaction,
         // The usual transaction of the database asks for the right to write.
@@ -64,7 +66,7 @@ export class Screen extends Context.Service<
       );
 
       const snapshot = Effect.gen(function* () {
-        const { minute, today, next, liveWeek, draft, muted, volume } = yield* readSaved;
+        const { minute, today, next, live, draft, muted, volume } = yield* readSaved;
         const bells = [
           ...today.rings.map(bellOf),
           ...today.coming.map(({ minute: due, name }) => ({
@@ -79,8 +81,8 @@ export class Screen extends Context.Service<
           // A minute that rang under a wrong clock can be later than a bell that is still to come.
           today: Arr.sortWith(bells, ({ time }) => time, Order.String),
           next: next && { minute: next.minute, name: next.name },
-          live: liveWeek,
-          draft,
+          live: live.week,
+          draft: draft.week,
           sounding: yield* engine.sounding,
           muted,
           volume,
@@ -89,13 +91,19 @@ export class Screen extends Context.Service<
         };
       });
 
-      const discardDraft = Effect.flatMap(record.liveWeek, (week) =>
-        schedules.saveWeek(DRAFT, week),
+      const discardDraft = Effect.flatMap(record.live, (live) =>
+        schedules.saveWeekPlan(DRAFT, live),
       ).pipe(sql.withTransaction);
+
+      /** Changes one part of the draft and keeps the other. */
+      const editDraft = Effect.fnUntraced(function* (change: Partial<WeekPlan>) {
+        const draft = yield* draftOver(yield* record.live);
+        yield* schedules.saveWeekPlan(DRAFT, { ...draft, ...change });
+      }, sql.withTransaction);
 
       const run = Effect.fn("Screen.run")((command: Command) =>
         Command.match(command, {
-          SaveDraft: ({ week }) => schedules.saveWeek(DRAFT, week),
+          SaveDraft: ({ week }) => editDraft({ week }),
           DiscardDraft: () => discardDraft,
           Publish: () =>
             Effect.catchTags(record.publish(DRAFT), {

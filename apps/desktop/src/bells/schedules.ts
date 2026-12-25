@@ -7,7 +7,7 @@ import * as SqlClient from "effect/sql/SqlClient";
 import type * as SqlError from "effect/sql/SqlError";
 import * as SqlSchema from "effect/sql/SqlSchema";
 
-import { DayPlan, DayPlanId, everyDay, Schedule, ScheduleId, type Week } from "./schedule.ts";
+import { DayPlan, DayPlanId, everyDay, Schedule, ScheduleId, type WeekPlan } from "./schedule.ts";
 
 const DayPlanRow = Schema.Struct({
   ...DayPlan.fields,
@@ -26,10 +26,12 @@ export class Schedules extends Context.Service<
     /** Adds the schedule, or replaces the one with the same id. Its day plans must exist. */
     readonly saveSchedule: (schedule: Schedule) => Effect.Effect<void, StoreError>;
     readonly schedules: Effect.Effect<ReadonlyArray<Schedule>, StoreError>;
-    /** Saves the week as a schedule in which every weekday has a day plan of its own. */
-    readonly saveWeek: (id: ScheduleId, week: Week) => Effect.Effect<void, StoreError>;
-    /** The bells that the schedule gives each weekday now. */
-    readonly week: (id: ScheduleId) => Effect.Effect<Week, StoreError | Cause.NoSuchElementError>;
+    /** Saves it as a schedule in which every weekday has a day plan of its own. */
+    readonly saveWeekPlan: (id: ScheduleId, plan: WeekPlan) => Effect.Effect<void, StoreError>;
+    /** The bells that the schedule gives each weekday now, and their usual sound. */
+    readonly weekPlan: (
+      id: ScheduleId,
+    ) => Effect.Effect<WeekPlan, StoreError | Cause.NoSuchElementError>;
   }
 >()("genta/bells/Schedules") {
   static readonly layer = Layer.effect(
@@ -74,16 +76,17 @@ export class Schedules extends Context.Service<
           Result: Schedule,
           execute: () => sql`SELECT * FROM schedule ORDER BY name, id`,
         })(),
-        saveWeek: Effect.fn("Schedules.saveWeek")(function* (id, week) {
+        saveWeekPlan: Effect.fn("Schedules.saveWeekPlan")(function* (id, { week, usualSound }) {
           const planOf = everyDay((day) => DayPlanId.make(`${id}-${day}`));
           yield* Effect.all(
             everyDay((day) => saveDayPlan({ id: planOf[day], name: day, bells: week[day] })),
           );
-          yield* saveSchedule({ id, name: id, ...planOf });
+          yield* saveSchedule({ id, name: id, sound: usualSound, ...planOf });
         }, sql.withTransaction),
-        week: Effect.fn("Schedules.week")(function* (id) {
+        weekPlan: Effect.fn("Schedules.weekPlan")(function* (id) {
           const schedule = yield* findSchedule(id);
-          return yield* Effect.all(everyDay((day) => bellsOf(schedule[day])));
+          const week = yield* Effect.all(everyDay((day) => bellsOf(schedule[day])));
+          return { week, usualSound: schedule.sound };
         }),
       });
     }),
