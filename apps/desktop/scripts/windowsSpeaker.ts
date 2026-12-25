@@ -1,3 +1,5 @@
+import * as Option from "effect/Option";
+import * as Schema from "effect/Schema";
 import * as NodeChildProcess from "node:child_process";
 import * as NodeEvents from "node:events";
 import * as NodeReadline from "node:readline";
@@ -32,7 +34,7 @@ public static class Speaker {
         Marshal.ReleaseComObject(meter);
       }
       if (device != null) Marshal.ReleaseComObject(device);
-      Console.WriteLine(DateTimeOffset.UtcNow.ToUnixTimeMilliseconds() + " " + (int)(peak * 10000));
+      Console.WriteLine("[" + DateTimeOffset.UtcNow.ToUnixTimeMilliseconds() + "," + (int)(peak * 10000) + "]");
       System.Threading.Thread.Sleep(15);
     }
   }
@@ -41,11 +43,17 @@ public static class Speaker {
 [Speaker]::Watch()
 `;
 
-type Reading = {
-  readonly at: number;
-  /** From 0 to 10000, or below 0 when there is no speaker. */
-  readonly peak: number;
-};
+const decodeLine = Schema.decodeOption(
+  Schema.fromJsonString(Schema.Tuple([Schema.Finite, Schema.Finite])),
+);
+
+/** The reading in a line of the meter. PowerShell can print a line of its own, which has none. */
+export const readingsOf = (line: string) =>
+  Option.match(decodeLine(line), {
+    onNone: () => [],
+    // From 0 to 10000, or below 0 when there is no speaker.
+    onSome: ([at, peak]) => [{ at, peak }],
+  });
 
 export const startSpeakerMeter = async () => {
   const { PSModulePath: _psModulePath, ...env } = process.env;
@@ -55,12 +63,9 @@ export const startSpeakerMeter = async () => {
     ["-NoProfile", "-EncodedCommand", command],
     { env, stdio: ["ignore", "pipe", "inherit"] },
   );
-  const readings: Array<Reading> = [];
+  const readings: Array<ReturnType<typeof readingsOf>[number]> = [];
   const lines = NodeReadline.createInterface({ input: child.stdout });
-  lines.on("line", (line) => {
-    const [at, peak] = line.split(" ").map(Number);
-    if (at !== undefined && peak !== undefined) readings.push({ at, peak });
-  });
+  lines.on("line", (line) => readings.push(...readingsOf(line)));
   await NodeEvents.EventEmitter.once(lines, "line", { signal: AbortSignal.timeout(30_000) });
   return {
     hasSpeaker: () => (readings.at(-1)?.peak ?? -1) >= 0,
