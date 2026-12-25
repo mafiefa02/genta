@@ -10,7 +10,7 @@ import * as TestHost from "effect/ui/testing/TestHost";
 
 import { App } from "./App.ts";
 import { makeFakeGenta, NO_BELLS, snapshotOf, WEEK } from "./fakeGenta.ts";
-import { DRAFT, happened, STATES } from "./fakeStates.ts";
+import { DRAFT, EVENING, happened, STATES } from "./fakeStates.ts";
 import { Genta } from "./genta.ts";
 
 const button = (name: string | RegExp) => HtmlLocator.role("button", { name });
@@ -111,6 +111,35 @@ layer(Host, { buildPerTest: true })("App", (it) => {
       }),
     );
 
+    it.effect("says that a scheduled bell rings, and which bell comes after it", () =>
+      Effect.gen(function* () {
+        const play = yield* open(STATES.ringing());
+        yield* play.expect(heading).toHaveText("Bel sedang berbunyi");
+        yield* play.expect(Locator.text("Makan siang, 12.00")).toExist();
+        yield* play.expect(Locator.text("Berikutnya Lanjut, 13.00.")).toExist();
+        yield* play.click(button("Hentikan bel"));
+        yield* play.expect(heading).toHaveText("13.00");
+      }),
+    );
+
+    it.effect("says that a sound plays although no bell of today rings", () =>
+      Effect.gen(function* () {
+        const play = yield* open(STATES.sounding());
+        yield* play.expect(heading).toHaveText("Bel sedang berbunyi");
+        yield* play.expect(Locator.text("Berikutnya Makan siang, 12.00.")).toExist();
+      }),
+    );
+
+    it.effect("still says that the day is muted while the user rings by hand", () =>
+      Effect.gen(function* () {
+        const play = yield* open(makeFakeGenta(show({ muted: true, sounding: true })));
+        yield* play.expect(heading).toHaveText("Bel sedang berbunyi");
+        yield* play
+          .expect(Locator.text("Disenyapkan hari ini. Berbunyi lagi Rabu, 07.15."))
+          .toExist();
+      }),
+    );
+
     it.effect("follows the updates of Genta", () =>
       Effect.gen(function* () {
         const play = yield* open(STATES.normal());
@@ -131,11 +160,13 @@ layer(Host, { buildPerTest: true })("App", (it) => {
       },
       {
         problem: "sound-unplayable",
-        words: "Bel 10.00 terlewat. Berkas suaranya rusak atau hilang saat itu.",
+        words:
+          "Bel 10.00 terlewat. Berkas suaranya rusak atau hilang saat itu. Pasang ulang Genta.",
       },
       {
         problem: "player-failed",
-        words: "Bel 10.00 terlewat. Pemutar suara bermasalah saat itu.",
+        words:
+          "Bel 10.00 terlewat. Pemutar suara bermasalah saat itu. Bel berikutnya tetap akan dicoba.",
       },
     ] as const)("says why: $problem", ({ problem, words }) =>
       Effect.gen(function* () {
@@ -161,6 +192,47 @@ layer(Host, { buildPerTest: true })("App", (it) => {
       }),
     );
 
+    it.effect("comes before the next bell", () =>
+      Effect.gen(function* () {
+        const play = yield* open(STATES.missed());
+        yield* play
+          .expect(HtmlLocator.role("region", { name: "Sekarang" }))
+          .toHaveText(/Bel 10.00 terlewat.*Makan siang12.0012 menit lagi/);
+      }),
+    );
+
+    it.effect.each([
+      { changes: { "16:30": { status: "missed" } }, words: "1 bel terlewat hari ini" },
+      {
+        changes: { "15:00": { status: "failed" }, "16:30": { status: "failed" } },
+        words: "2 bel gagal berbunyi hari ini",
+      },
+      {
+        changes: { "15:00": { status: "failed" }, "16:30": { status: "missed" } },
+        words: "2 bel tidak berbunyi semestinya hari ini",
+      },
+    ] as const)("is the headline after the last bell: $words", ({ changes, words }) =>
+      Effect.gen(function* () {
+        const { minute } = EVENING;
+        const today = happened(changes, EVENING);
+        const play = yield* open(makeFakeGenta(show({ minute, today })));
+        yield* play.expect(heading).toHaveText(words);
+        yield* play.expect(alert).toHaveText(/16.30/);
+        yield* play.expect(Locator.text(/selesai. Berikutnya Rabu, 07.15.$/)).toExist();
+      }),
+    );
+
+    it.effect("says what to do while Genta still tries", () =>
+      Effect.gen(function* () {
+        const play = yield* open(STATES.retrying());
+        yield* play
+          .expect(alert)
+          .toHaveText(
+            "Bel 12.00 belum berbunyi. Pengeras suara tidak ditemukan. Sambungkan pengeras suara. Genta masih mencoba.",
+          );
+      }),
+    );
+
     it.effect("stays on the screen when Genta has no bells left", () =>
       Effect.gen(function* () {
         const today = happened({ "10:00": { status: "missed" } });
@@ -175,7 +247,11 @@ layer(Host, { buildPerTest: true })("App", (it) => {
       Effect.gen(function* () {
         const play = yield* open(STATES.speaker());
         yield* play.expect(heading).toHaveText("Pengeras suara tidak ditemukan");
-        yield* play.expect(alert).toHaveText(/Bel 12.00 tidak akan berbunyi/);
+        yield* play
+          .expect(alert)
+          .toHaveText(
+            /Bel tidak akan berbunyi sampai pengeras suara disambungkan ke komputer ini.$/,
+          );
         yield* play.expect(row("12.00")).toHaveText(/Tidak akan berbunyi$/);
         yield* play.expect(button("Bunyikan bel")).toBeDisabled();
         play.fake.tell(show({}));
@@ -255,7 +331,9 @@ layer(Host, { buildPerTest: true })("App", (it) => {
         yield* play.expect(heading).toHaveText("Genta bermasalah");
         yield* play.expect(Locator.text(/^Bel mungkin tidak berbunyi sejak 19 Januari/)).toExist();
         yield* play.expect(Locator.text("SqlError: database disk image is malformed")).toExist();
-        yield* play.expect(Locator.text("Pengeras suara tidak ditemukan.")).toExist();
+        yield* play
+          .expect(Locator.text("Pengeras suara tidak ditemukan. Sambungkan pengeras suara."))
+          .toExist();
       }),
     );
 
@@ -271,7 +349,10 @@ layer(Host, { buildPerTest: true })("App", (it) => {
     );
 
     it.effect.each([
-      { name: "Bunyikan bel", words: "Bel tidak berbunyi. Pemutar suara bermasalah." },
+      {
+        name: "Bunyikan bel",
+        words: "Bel tidak berbunyi. Pemutar suara bermasalah. Bel berikutnya tetap akan dicoba.",
+      },
       {
         name: "Senyapkan hari ini",
         words: "Pilihan senyap belum berubah. Penyimpanan Genta bermasalah. Coba lagi.",

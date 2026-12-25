@@ -12,7 +12,8 @@ const NORMAL = snapshotOf();
 /** Changes what happened to the bells at some times of today. */
 export const happened = (
   changes: Readonly<Record<string, Partial<Pick<BellOfToday, "status" | "problem">>>>,
-) => NORMAL.today.map((bell) => Object.assign({}, bell, changes[bell.time]));
+  { today }: Pick<Snapshot, "today"> = NORMAL,
+) => today.map((bell) => Object.assign({}, bell, changes[bell.time]));
 
 export const DRAFT = {
   ...WEEK,
@@ -34,6 +35,23 @@ const REFUSE_ALL: Refusal = {
   SetVolume: "not-saved",
 };
 
+/** After the last bell. */
+export const EVENING = snapshotOf({ minute: LocalMinute.make("2027-01-19 17:00") });
+const AFTERNOON = LocalMinute.make("2027-01-19 13:01");
+const NOON = LocalMinute.make("2027-01-19 12:00");
+
+const LONG_NAMES: Readonly<Record<string, string>> = {
+  "12:00": "Istirahat makan siang dan salat berjamaah",
+  "15:00": "Pertanggungjawabanpenyelenggaraankegiatan",
+  "16:30": "Selesai, periksa semua ruangan, matikan lampu dan kipas, lalu kunci pintu depan",
+};
+const LONG_WEEK = {
+  ...WEEK,
+  tuesday: WEEK.tuesday.map((bell) =>
+    Object.assign({}, bell, { name: LONG_NAMES[bell.time] ?? bell.name }),
+  ),
+};
+
 const failing = {
   _tag: "Failing",
   since: DateTime.makeUnsafe("2027-01-19T02:12:00Z"),
@@ -43,11 +61,27 @@ const failing = {
 export const STATES = {
   normal: () => makeFakeGenta(shown()),
   none: () => makeFakeGenta(shown({ minute: LocalMinute.make("2027-01-23 11:48") })),
-  done: () => makeFakeGenta(shown({ minute: LocalMinute.make("2027-01-19 17:00") })),
+  done: () => makeFakeGenta(shown({ minute: EVENING.minute })),
   missed: () => makeFakeGenta(shown({ today: happened({ "10:00": { status: "missed" } }) })),
+  missedLast: () =>
+    makeFakeGenta(
+      shown({
+        minute: EVENING.minute,
+        today: happened({ "16:30": { status: "missed", problem: "no-speaker" } }, EVENING),
+      }),
+    ),
+  retrying: () =>
+    makeFakeGenta(
+      shown({
+        minute: NOON,
+        next: { minute: NOON, name: "Makan siang" },
+        today: happened({ "12:00": { problem: "no-speaker" } }),
+      }),
+    ),
   statuses: () =>
     makeFakeGenta(
       shown({
+        minute: NOON,
         today: happened({
           "07:15": { status: "rang", problem: "sound-unplayable" },
           "07:30": { status: "interrupted" },
@@ -63,6 +97,15 @@ export const STATES = {
   speaker: () => makeFakeGenta(shown({ speaker: "absent" })),
   muted: () => makeFakeGenta(shown({ muted: true })),
   sounding: () => makeFakeGenta(shown({ sounding: true })),
+  ringing: () =>
+    makeFakeGenta(
+      shown({ minute: NOON, today: happened({ "12:00": { status: "ringing" } }), sounding: true }),
+    ),
+  longNames: () => makeFakeGenta(shown({ live: LONG_WEEK })),
+  longWord: () => makeFakeGenta(shown({ live: LONG_WEEK, minute: AFTERNOON })),
+  longWordFailing: () =>
+    makeFakeGenta(shown({ live: LONG_WEEK, minute: AFTERNOON, health: failing })),
+  longSounding: () => makeFakeGenta(shown({ live: LONG_WEEK, minute: AFTERNOON, sounding: true })),
   first: () => makeFakeGenta(shown({ live: NO_BELLS })),
   firstSpeaker: () => makeFakeGenta(shown({ live: NO_BELLS, speaker: "absent" })),
   draft: () => makeFakeGenta(shown({ draft: DRAFT })),
