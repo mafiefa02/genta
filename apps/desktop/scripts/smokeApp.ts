@@ -12,15 +12,18 @@ import type { LocalDate } from "../src/bells/localTime.ts";
 import { type SmokeCommand, SmokeReply } from "../src/smokeHook.ts";
 import { electronExecutable } from "./electronExecutable.ts";
 
-const PAGE_TEXT = "Genta";
 const STEP_MS = 30_000;
 export const isWindows = process.platform === "win32";
 
 const { values, positionals: switches } = NodeUtil.parseArgs({
   allowPositionals: true,
-  options: { executable: { type: "string" } },
+  options: { executable: { type: "string" }, pictures: { type: "string" } },
 });
 export const executable = values.executable ?? electronExecutable();
+/** The installed app is the only one that starts at login. */
+export const isInstalled = isWindows && values.executable !== undefined;
+/** Where the pictures of the screen go. Without it, nobody wants them. */
+export const picturesDir = values.pictures;
 const appArgs = values.executable === undefined ? [NodePath.join(import.meta.dirname, "..")] : [];
 
 export const userDataDir = NodeFS.mkdtempSync(NodePath.join(NodeOS.tmpdir(), "genta-smoke-"));
@@ -224,7 +227,7 @@ const devToolsAddress = (child: ReturnType<typeof launch>) => {
   });
 };
 
-const openPage = async (address: string) => {
+export const openPage = async (address: string) => {
   const response = await fetch(`http://${address}/json/list`, {
     signal: AbortSignal.timeout(5000),
   });
@@ -252,15 +255,23 @@ const evaluate = async (url: string, expression: string) => {
 };
 
 export const visiblePage = ({ address }: App) =>
-  waitFor(`a visible window that says "${PAGE_TEXT}"`, async () => {
+  waitFor("a visible window with a screen in it", async () => {
     const page = await openPage(address);
     if (page === undefined) return undefined;
     const text = await evaluate(
       page.webSocketDebuggerUrl,
       "document.visibilityState + ' ' + document.body.innerText",
     );
-    return text.startsWith("visible") && text.includes(PAGE_TEXT) ? page : undefined;
+    return /^visible \S/.test(text) ? page : undefined;
   });
+
+/** Starts Genta a second time, which opens the window of the first. */
+export const launchAgain = async (running: App) => {
+  const second = launch([]);
+  second.stderr.pipe(process.stderr);
+  await exitOf(second, "The second launch");
+  return visiblePage(running);
+};
 
 /** Runs a script in the page of the open window, as the page itself could. */
 export const askPage = async ({ address }: App, expression: string) => {
@@ -361,13 +372,12 @@ export const startApp = async (args: ReadonlyArray<string>) => {
       if (typeof reply === "string" || reply._tag !== "Snapshots") throw unexpected(reply);
       return reply.taken;
     },
-    trayCheckbox: async (label: string) => {
+    /** Reads the menu as it is, and closes it when it is open. Only an opening refreshes it. */
+    trayMenu: async () => {
       send({ _tag: "ReadTrayMenu" });
       const reply = await nextReply();
       if (typeof reply === "string" || reply._tag !== "TrayMenu") throw unexpected(reply);
-      const item = reply.items.find((each) => each.label === label);
-      if (item === undefined) throw new Error(`The tray menu has no "${label}".`);
-      return item.checked;
+      return reply;
     },
     clickTray: async (label: string) => {
       send({ _tag: "ClickTrayMenu", label });

@@ -24,6 +24,7 @@ const makeMenu = (options: TrayOptions) => {
     label: "Jalankan saat Windows dimulai",
     type: "checkbox",
     visible: canStartAtLogin,
+    checked: canStartAtLogin && startsAtLogin(),
     click: options.onToggleStartAtLogin,
   });
   const menu = Electron.Menu.buildFromTemplate([

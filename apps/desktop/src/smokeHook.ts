@@ -47,6 +47,7 @@ export const SmokeReply = Schema.Union([
   Schema.TaggedStruct("Snapshots", { taken: Schema.Finite }),
   Schema.TaggedStruct("TrayMenu", {
     items: Schema.Array(Schema.Struct({ label: Schema.String, checked: Schema.Boolean })),
+    timesOpened: Schema.Finite,
   }),
 ]);
 export type SmokeReply = typeof SmokeReply.Type;
@@ -58,7 +59,8 @@ type EngineServices = BellEngine | LocalClock | RingRecord;
 
 type HookOptions<E> = {
   readonly engine: Effect.Effect<Context.Context<EngineServices>, E>;
-  readonly menu: Pick<Electron.Menu, "items" | "emit">;
+  readonly tray: Pick<Electron.Tray, "closeContextMenu">;
+  readonly menu: Pick<Electron.Menu, "items" | "on">;
 };
 
 /**
@@ -67,10 +69,14 @@ type HookOptions<E> = {
  */
 export const answerSmokeChecks = Effect.fn("answerSmokeChecks")(function* <
   E extends { readonly _tag: string },
->({ engine, menu }: HookOptions<E>) {
+>({ engine, tray, menu }: HookOptions<E>) {
   if (process.send === undefined) return;
   const player = yield* SoundPlayer;
   const run = yield* FiberHandle.makeRuntime<never>();
+  let timesOpened = 0;
+  menu.on("menu-will-show", () => {
+    timesOpened += 1;
+  });
 
   const askEngine = Effect.fnUntraced(function* (
     command: Extract<SmokeCommand, { readonly _tag: "Clock" | "Report" }>,
@@ -104,10 +110,9 @@ export const answerSmokeChecks = Effect.fn("answerSmokeChecks")(function* <
         return { _tag: "Snapshots" as const, taken: count };
       }
       case "ReadTrayMenu": {
-        // Windows may refuse to open a menu that nobody clicked, so this tells the menu that it opens.
-        menu.emit("menu-will-show");
         const items = menu.items.map(({ label, checked }) => ({ label, checked }));
-        return { _tag: "TrayMenu" as const, items };
+        tray.closeContextMenu();
+        return { _tag: "TrayMenu" as const, items, timesOpened };
       }
       case "ClickTrayMenu":
         menu.items.find(({ label }) => label === command.label)?.click();

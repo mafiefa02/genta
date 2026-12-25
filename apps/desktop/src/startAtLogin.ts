@@ -21,7 +21,6 @@ export const registerAtLogin = Effect.sync(() => {
   if (Electron.app.getLoginItemSettings().launchItems.length === 0) setStartAtLogin(true);
 });
 
-/** Handles a click on the tray checkbox. */
 export const toggleStartAtLogin = Effect.fn("toggleStartAtLogin")(function* (
   settingsFile: string,
   item: Electron.MenuItem,
