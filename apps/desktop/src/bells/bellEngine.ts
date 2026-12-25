@@ -3,7 +3,7 @@ import * as Context from "effect/Context";
 import * as DateTime from "effect/DateTime";
 import * as Duration from "effect/Duration";
 import * as Effect from "effect/Effect";
-import type * as Fiber from "effect/Fiber";
+import * as Fiber from "effect/Fiber";
 import * as FiberHandle from "effect/FiberHandle";
 import * as Layer from "effect/Layer";
 import * as Ref from "effect/Ref";
@@ -31,7 +31,11 @@ export type Health =
 /** Rings the bells of the live week for as long as its layer lives. */
 export class BellEngine extends Context.Service<
   BellEngine,
-  { readonly health: Effect.Effect<Health> }
+  {
+    readonly health: Effect.Effect<Health>;
+    /** Mutes the bells of today, also the one that rings now. The mute ends with the date. */
+    readonly setMuted: (muted: boolean) => Effect.Effect<void, RecordError>;
+  }
 >()("genta/bells/BellEngine") {
   static readonly layer = Layer.effect(
     BellEngine,
@@ -175,7 +179,13 @@ export class BellEngine extends Context.Service<
         Effect.forkScoped,
       );
 
-      return BellEngine.of({ health: Ref.get(health) });
+      return BellEngine.of({
+        health: Ref.get(health),
+        setMuted: Effect.fn("BellEngine.setMuted")(function* (muted) {
+          yield* record.setMuted(muted);
+          if (muted && current !== undefined) yield* Fiber.interrupt(current.fiber);
+        }),
+      });
     }),
   );
 }

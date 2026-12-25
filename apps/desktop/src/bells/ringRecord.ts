@@ -38,6 +38,7 @@ const RingState = Schema.Literals([
   "rang",
   "interrupted",
   "failed",
+  "muted",
 ]);
 type RingState = typeof RingState.Type;
 
@@ -61,6 +62,8 @@ const EngineRow = Schema.Struct({
   /** The position before the clock jumped by more than `HISTORY_DAYS`. */
   return_to: Schema.NullOr(LocalMinute),
   volume: Volume,
+  /** The date on which no bell of the live week makes a sound. */
+  muted_on: Schema.NullOr(LocalDate),
 });
 
 type ComingBell = Pick<Bell, "name" | "sound"> & { readonly minute: LocalMinute };
@@ -75,6 +78,10 @@ export type Day = {
   /** The bells that are not in the record yet. Only today has any. */
   readonly coming: ReadonlyArray<ComingBell>;
 };
+
+/** A bell of the minute rang, tried to ring, or was muted. The minute never rings again. */
+const isOver = (rings: ReadonlyArray<Ring>) =>
+  rings.some(({ state }) => state !== "waiting" && state !== "withdrawn");
 
 const earliest = Order.min<LocalMinute>(Order.String);
 const latest = Order.max<LocalMinute>(Order.String);
@@ -126,6 +133,8 @@ export class RingRecord extends Context.Service<
     readonly publish: (
       id: ScheduleId,
     ) => Effect.Effect<void, RecordError | Cause.NoSuchElementError>;
+    /** Mutes the bells of today that have not been claimed, or lets the later ones ring again. */
+    readonly setMuted: (muted: boolean) => Effect.Effect<void, RecordError>;
     /** Every sound that starts from now on plays at it. */
     readonly volume: Effect.Effect<Volume, RecordError>;
     readonly setVolume: (volume: Volume) => Effect.Effect<void, SqlError.SqlError>;
@@ -170,16 +179,17 @@ export class RingRecord extends Context.Service<
         bells: ReadonlyArray<ComingBell>,
         recorded: ReadonlyArray<Ring>,
         now: LocalMinute,
+        mutedOn: LocalDate | null,
       ) {
         const ringsByMinute = Arr.groupBy(recorded, (ring) => ring.minute);
-        for (const due of Object.values(Arr.groupBy(bells, (bell) => bell.minute))) {
-          const unmatched = [...(ringsByMinute[due[0].minute] ?? [])];
-          const isClaimed = unmatched.some(
-            ({ state }) => state !== "waiting" && state !== "withdrawn",
-          );
-          if (!isClaimed && unmatched.some(({ state }) => state === "waiting")) continue;
+        for (const together of Object.values(Arr.groupBy(bells, (bell) => bell.minute))) {
+          const [{ minute }] = together;
+          const unmatched = [...(ringsByMinute[minute] ?? [])];
+          const minuteIsOver = isOver(unmatched);
+          const due = dateOf(minute) === mutedOn ? "muted" : "waiting";
+          if (!minuteIsOver && unmatched.some(({ state }) => state === "waiting")) continue;
 
-          for (const [place, bell] of due.entries()) {
+          for (const [place, bell] of together.entries()) {
             const index = unmatched.findIndex(
               ({ name, sound }) => name === bell.name && sound === bell.sound,
             );
@@ -187,13 +197,16 @@ export class RingRecord extends Context.Service<
             const [ring] = index === -1 ? [] : unmatched.splice(index, 1);
             if (ring === undefined) {
               // A minute that rang under a wrong date does not ring again, not even with a new bell.
-              const state = isClaimed ? "withdrawn" : "waiting";
+              const state = minuteIsOver ? "withdrawn" : due;
               yield* sql`INSERT INTO ring ${sql.insert({ ...bell, place, state })}`;
-            } else if (!isClaimed) {
-              // This minute has its chance again. For a minute in the past, the problem is still the
-              // only known reason.
-              const problem = ring.minute === now ? null : ring.problem;
-              yield* sql`UPDATE ring SET state = 'waiting', place = ${place}, problem = ${problem} WHERE id = ${ring.id}`;
+            } else if (!minuteIsOver) {
+              // This minute has its chance again. A ring in the past was missed before, and stays
+              // so on a muted day too. Its problem is still the only known reason.
+              const { state, problem } =
+                minute === now
+                  ? { state: due, problem: null }
+                  : { state: "waiting", problem: ring.problem };
+              yield* sql`UPDATE ring SET state = ${state}, place = ${place}, problem = ${problem} WHERE id = ${ring.id}`;
             }
           }
         }
@@ -203,7 +216,12 @@ export class RingRecord extends Context.Service<
       // position that a publish has just saved, and would look like a clock that was set back.
       const catchUp = Effect.gen(function* () {
         const now = yield* clock.minute;
-        const { live_week: week, position, return_to: setAside } = yield* readEngine;
+        const {
+          live_week: week,
+          position,
+          return_to: setAside,
+          muted_on: mutedOn,
+        } = yield* readEngine;
 
         if (now !== position) {
           const wasSetBack = position !== null && now < position;
@@ -236,6 +254,7 @@ export class RingRecord extends Context.Service<
             bellsBetween(week, after, now),
             yield* ringsBetween({ after, until: now }),
             now,
+            mutedOn,
           );
 
           const returnTo = hasReturned ? null : jumpedFar ? position : setAside;
@@ -245,7 +264,9 @@ export class RingRecord extends Context.Service<
         return {
           minute: now,
           waiting: yield* waiting(now),
-          bellNextMinute: bellsBetween(week, now, addMinutes(now, 1)).length > 0,
+          bellNextMinute: bellsBetween(week, now, addMinutes(now, 1)).some(
+            ({ minute }) => dateOf(minute) !== mutedOn,
+          ),
         };
       }).pipe(sql.withTransaction);
 
@@ -275,6 +296,15 @@ export class RingRecord extends Context.Service<
           yield* catchUp;
           const week = yield* encodeWeek(yield* schedules.week(id));
           yield* sql`UPDATE engine SET live_week = ${week}`;
+        }, sql.withTransaction),
+
+        // Like a publish, it first records the bells that passed before it.
+        setMuted: Effect.fn("RingRecord.setMuted")(function* (muted) {
+          const { minute } = yield* catchUp;
+          if (muted) {
+            yield* sql`UPDATE ring SET state = 'muted', problem = NULL WHERE minute = ${minute} AND state = 'waiting'`;
+          }
+          yield* sql`UPDATE engine SET muted_on = ${muted ? dateOf(minute) : null}`;
         }, sql.withTransaction),
 
         volume: Effect.map(readEngine, ({ volume }) => volume),

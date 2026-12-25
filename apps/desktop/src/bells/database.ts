@@ -55,10 +55,16 @@ const addVolume = Effect.gen(function* () {
   yield* sql`ALTER TABLE engine ADD COLUMN volume INTEGER NOT NULL DEFAULT 100`;
 });
 
+const addMute = Effect.gen(function* () {
+  const sql = yield* SqlClient.SqlClient;
+  yield* sql`ALTER TABLE engine ADD COLUMN muted_on TEXT`;
+});
+
 const migrations = SqliteMigrator.layer({
   loader: SqliteMigrator.fromRecord({
     "0001_create_tables": createTables,
     "0002_add_volume": addVolume,
+    "0003_add_mute": addMute,
   }),
 });
 
