@@ -6,7 +6,7 @@ const config: Configuration = {
   // A one-click installer names its folder after the package, and "@genta/desktop" makes a poor one.
   extraMetadata: { name: "genta" },
   directories: { output: "release" },
-  files: ["dist-electron", "build/icon.ico", { from: "../ui/dist", to: "ui" }],
+  files: ["dist-electron", "build/icon.ico", "src/sound/assets", { from: "../ui/dist", to: "ui" }],
   electronLanguages: ["id", "en-US"],
   electronFuses: {
     runAsNode: false,

@@ -1,151 +1,27 @@
 import * as NodeServices from "@effect/platform-node/NodeServices";
 import { assert, layer } from "@effect/vitest";
 import * as Arr from "effect/Array";
-import * as Clock from "effect/Clock";
 import * as DateTime from "effect/DateTime";
 import * as Duration from "effect/Duration";
 import * as Effect from "effect/Effect";
 import * as FileSystem from "effect/FileSystem";
-import * as Layer from "effect/Layer";
 import * as Logger from "effect/Logger";
-import * as Path from "effect/Path";
 import * as SqlClient from "effect/sql/SqlClient";
 import * as TestClock from "effect/testing/TestClock";
 
-import { BellEngine } from "./bellEngine.ts";
-import { layerDatabase } from "./database.ts";
-import { LocalClock } from "./localClock.ts";
-import { addDays, LocalDate, LocalTime, type Weekday } from "./localTime.ts";
-import { RingRecord } from "./ringRecord.ts";
-import { type Bell, DayPlanId, everyDay, ScheduleId } from "./schedule.ts";
-import { Schedules } from "./schedules.ts";
 import {
-  NoSpeaker,
-  PlayerFailed,
-  type Sound,
-  SoundFile,
-  SoundPlayer,
-  SoundUnplayable,
-} from "./soundPlayer.ts";
-
-const BUILT_IN = "built-in";
-
-/**
- * A computer whose wall clock, time zone, and speaker the test controls. The timers run on the
- * `TestClock`, so the wall clock can jump while they stand still, as it does in a sleep.
- */
-const makeComputer = Effect.fnUntraced(function* (zone: string, wallClock: string) {
-  const fs = yield* FileSystem.FileSystem;
-  const folder = yield* fs.makeTempDirectoryScoped();
-  const database = (yield* Path.Path).join(folder, "genta.db");
-
-  const computer = {
-    zone,
-    wallOffset: 0,
-    speaker: true,
-    playerBreaks: false,
-    preparation: Duration.zero,
-    stopping: Duration.zero,
-    warmBreaks: false,
-    soundLength: Duration.seconds(10),
-    unplayable: new Set<string | null>(),
-    /** Every sound that started, with the minute that the wall clock showed. */
-    heard: new Array<string>(),
-    cut: new Array<string>(),
-    warmed: new Array<string>(),
-    asked: new Array<string>(),
-  };
-
-  const clock = LocalClock.make({
-    millis: Effect.map(Clock.currentTimeMillis, (millis) => millis + computer.wallOffset),
-    zone: Effect.sync(() => DateTime.zoneMakeNamedUnsafe(computer.zone)),
-  });
-
-  const play = (sound: Sound) =>
-    Effect.gen(function* () {
-      const name = sound ?? BUILT_IN;
-      computer.heard.push(`${yield* clock.minute} ${name}`);
-      yield* computer.playerBreaks
-        ? new PlayerFailed({ cause: "The window closed" })
-        : Effect.onInterrupt(Effect.sleep(computer.soundLength), () =>
-            Effect.andThen(
-              Effect.sleep(computer.stopping),
-              Effect.sync(() => computer.cut.push(name)),
-            ),
-          );
-    });
-
-  const player = SoundPlayer.of({
-    warm: Effect.flatMap(clock.minute, (minute) => {
-      computer.warmed.push(minute);
-      return computer.warmBreaks ? Effect.die("The window crashed") : Effect.void;
-    }),
-    ready: (sound) =>
-      Effect.gen(function* () {
-        computer.asked.push(sound ?? BUILT_IN);
-        yield* Effect.sleep(computer.preparation);
-        if (!computer.speaker) return yield* new NoSpeaker();
-        if (computer.unplayable.has(sound)) {
-          return yield* new SoundUnplayable({ cause: "The file is damaged" });
-        }
-        return { play: play(sound) };
-      }),
-  });
-
-  /**
-   * Runs Genta on the database file until the effect ends. Each write waits for the disk, which is
-   * slow on some CI computers. So a long test without a restart runs on `:memory:`.
-   */
-  const runGenta = (file: string) =>
-    Effect.provide(
-      BellEngine.layer.pipe(
-        Layer.provideMerge(RingRecord.layer),
-        Layer.provideMerge(Schedules.layer),
-        Layer.provideMerge(layerDatabase(file)),
-        Layer.provide(Layer.succeed(LocalClock, clock)),
-        Layer.provide(Layer.succeed(SoundPlayer, player)),
-      ),
-      { local: true },
-    );
-
-  const setWallClock = Effect.fnUntraced(function* (text: string) {
-    const instant = DateTime.makeZonedUnsafe(text.replace(" ", "T"), {
-      timeZone: computer.zone,
-      adjustForTimeZone: true,
-    });
-    computer.wallOffset = DateTime.toEpochMillis(instant) - (yield* Clock.currentTimeMillis);
-  });
-  yield* setWallClock(wallClock);
-
-  return { computer, database, runGenta: runGenta(database), runGentaOn: runGenta, setWallClock };
-});
-
-const bell = (time: string, name = "Masuk", sound?: string): Bell => ({
-  time: LocalTime.make(time),
-  name,
-  sound: sound === undefined ? null : SoundFile.make(sound),
-});
-
-const SCHOOL = ScheduleId.make("school");
-
-const save = Effect.fnUntraced(function* (week: Partial<Record<Weekday, ReadonlyArray<Bell>>>) {
-  const schedules = yield* Schedules;
-  yield* Effect.all(
-    everyDay((day) =>
-      schedules.saveDayPlan({ id: DayPlanId.make(day), name: day, bells: week[day] ?? [] }),
-    ),
-  );
-  yield* schedules.saveSchedule({
-    id: SCHOOL,
-    name: "Reguler",
-    ...everyDay((day) => DayPlanId.make(day)),
-  });
-});
-
-const publish = Effect.fnUntraced(function* (week: Partial<Record<Weekday, ReadonlyArray<Bell>>>) {
-  yield* save(week);
-  yield* (yield* RingRecord).publish(SCHOOL);
-});
+  bell,
+  JAKARTA,
+  makeComputer,
+  MONDAY,
+  publish,
+  save,
+  TUESDAY,
+} from "../computer.testkit.ts";
+import { BellEngine } from "./bellEngine.ts";
+import { addDays, LocalDate } from "./localTime.ts";
+import { RingRecord } from "./ringRecord.ts";
+import { Volume } from "./soundPlayer.ts";
 
 /** The rings of a date as the screens show them, such as `06:45 rang`. */
 const rings = Effect.fnUntraced(function* (date: string) {
@@ -160,9 +36,9 @@ const coming = Effect.fnUntraced(function* (date: string) {
   return day.coming.map(({ minute }) => minute.slice(11));
 });
 
-const JAKARTA = "Asia/Jakarta";
-const MONDAY = "2027-01-18";
-const TUESDAY = "2027-01-19";
+const mute = Effect.fnUntraced(function* (muted: boolean) {
+  yield* (yield* BellEngine).setMuted(muted);
+});
 
 const SCHOOL_DAYS = {
   monday: [bell("06:45")],
@@ -1124,6 +1000,430 @@ layer(NodeServices.layer)("BellEngine", (it) => {
         yield* setWallClock(`${MONDAY} 07:00`);
         yield* TestClock.adjust("10 seconds");
         assert.deepStrictEqual(yield* rings(MONDAY), ["06:45 missed no-speaker"]);
+      }).pipe(runGenta);
+    }),
+  );
+
+  it.effect("plays every bell at the volume that is set when it rings", () =>
+    Effect.gen(function* () {
+      const { computer, runGenta } = yield* makeComputer(JAKARTA, `${MONDAY} 06:44`);
+      yield* Effect.gen(function* () {
+        yield* publish({ monday: [bell("06:45"), bell("06:47"), bell("06:49")] });
+        yield* TestClock.adjust("2 minutes");
+        yield* (yield* RingRecord).setVolume(Volume.make(35));
+        yield* TestClock.adjust("2 minutes");
+      }).pipe(runGenta);
+      yield* TestClock.adjust("2 minutes").pipe(runGenta);
+      assert.deepStrictEqual(computer.volumes, [100, 35, 35]);
+    }),
+  );
+
+  it.effect("records a bell of a muted day as muted, without a sound", () =>
+    Effect.gen(function* () {
+      const { computer, runGenta } = yield* makeComputer(JAKARTA, `${MONDAY} 06:44`);
+      yield* Effect.gen(function* () {
+        yield* publish(SCHOOL_DAYS);
+        yield* mute(true);
+        assert.deepStrictEqual(yield* rings(MONDAY), []);
+        yield* TestClock.adjust("3 minutes");
+        assert.deepStrictEqual(computer.asked, []);
+        assert.deepStrictEqual(computer.warmed, []);
+        assert.deepStrictEqual(yield* rings(MONDAY), ["06:45 muted"]);
+      }).pipe(runGenta);
+    }),
+  );
+
+  it.effect("rings the later bells of a day after it is unmuted", () =>
+    Effect.gen(function* () {
+      const { computer, runGenta } = yield* makeComputer(JAKARTA, `${MONDAY} 06:44`);
+      yield* Effect.gen(function* () {
+        yield* publish({ monday: [bell("06:45"), bell("06:47")] });
+        yield* mute(true);
+        yield* TestClock.adjust("80 seconds");
+        yield* mute(false);
+        yield* TestClock.adjust("3 minutes");
+        assert.deepStrictEqual(computer.heard, [`${MONDAY} 06:47 built-in`]);
+        assert.deepStrictEqual(yield* rings(MONDAY), ["06:45 muted", "06:47 rang"]);
+      }).pipe(runGenta);
+    }),
+  );
+
+  it.effect("keeps the mute across a restart and ends it at midnight", () =>
+    Effect.gen(function* () {
+      const { computer, runGenta } = yield* makeComputer(JAKARTA, `${MONDAY} 23:57`);
+      yield* Effect.andThen(
+        publish({ monday: [bell("23:59")], tuesday: [bell("00:00"), bell("00:01")] }),
+        mute(true),
+      ).pipe(runGenta);
+      yield* Effect.gen(function* () {
+        yield* TestClock.adjust("5 minutes");
+        assert.deepStrictEqual(yield* rings(MONDAY), ["23:59 muted"]);
+        assert.deepStrictEqual(computer.warmed, [`${MONDAY} 23:59`, `${TUESDAY} 00:00`]);
+        assert.deepStrictEqual(computer.heard, [
+          `${TUESDAY} 00:00 built-in`,
+          `${TUESDAY} 00:01 built-in`,
+        ]);
+      }).pipe(runGenta);
+    }),
+  );
+
+  it.effect("never rings a muted bell when its minute comes again", () =>
+    Effect.gen(function* () {
+      const { computer, runGenta, setWallClock } = yield* makeComputer(JAKARTA, `${MONDAY} 06:44`);
+      yield* Effect.gen(function* () {
+        yield* publish(SCHOOL_DAYS);
+        yield* mute(true);
+        yield* TestClock.adjust("2 minutes");
+        yield* mute(false);
+        yield* setWallClock(`${MONDAY} 06:44`);
+        yield* TestClock.adjust("3 minutes");
+        assert.deepStrictEqual(computer.heard, []);
+        assert.deepStrictEqual(yield* rings(MONDAY), ["06:45 muted"]);
+      }).pipe(runGenta);
+    }),
+  );
+
+  it.effect("keeps the day muted when the clock is wrong for a while", () =>
+    Effect.gen(function* () {
+      const { computer, runGenta, setWallClock } = yield* makeComputer(JAKARTA, `${MONDAY} 06:40`);
+      yield* Effect.gen(function* () {
+        yield* publish({ monday: [bell("06:45")], tuesday: [bell("06:41")] });
+        yield* mute(true);
+        yield* setWallClock(`${TUESDAY} 06:40`);
+        yield* TestClock.adjust("90 seconds");
+        yield* setWallClock(`${MONDAY} 06:44`);
+        yield* TestClock.adjust("3 minutes");
+        assert.deepStrictEqual(computer.heard, [`${TUESDAY} 06:41 built-in`]);
+        assert.deepStrictEqual(yield* rings(MONDAY), ["06:45 muted"]);
+      }).pipe(runGenta);
+    }),
+  );
+
+  it.effect("mutes a bell that was missed when its minute comes again on a muted day", () =>
+    Effect.gen(function* () {
+      const { computer, runGenta, setWallClock } = yield* makeComputer(JAKARTA, `${MONDAY} 06:44`);
+      computer.speaker = false;
+      yield* Effect.gen(function* () {
+        yield* publish(SCHOOL_DAYS);
+        yield* TestClock.adjust("3 minutes");
+        yield* mute(true);
+        assert.deepStrictEqual(yield* rings(MONDAY), ["06:45 missed no-speaker"]);
+        computer.speaker = true;
+        yield* setWallClock(`${MONDAY} 06:44`);
+        yield* TestClock.adjust("3 minutes");
+        assert.deepStrictEqual(computer.heard, []);
+        assert.deepStrictEqual(yield* rings(MONDAY), ["06:45 muted"]);
+      }).pipe(runGenta);
+    }),
+  );
+
+  it.effect("keeps a bell missed that was missed before the day was muted", () =>
+    Effect.gen(function* () {
+      const { computer, runGenta, setWallClock } = yield* makeComputer(JAKARTA, `${MONDAY} 06:44`);
+      computer.speaker = false;
+      yield* Effect.gen(function* () {
+        yield* publish(SCHOOL_DAYS);
+        yield* TestClock.adjust("3 minutes");
+        yield* mute(true);
+        yield* setWallClock("2027-01-11 07:00");
+        yield* TestClock.adjust("10 seconds");
+        yield* setWallClock(`${MONDAY} 07:00`);
+        yield* TestClock.adjust("10 seconds");
+        assert.deepStrictEqual(yield* rings(MONDAY), ["06:45 missed no-speaker"]);
+      }).pipe(runGenta);
+    }),
+  );
+
+  it.effect("mutes the bells of a week that is published on a muted day", () =>
+    Effect.gen(function* () {
+      const { computer, runGenta } = yield* makeComputer(JAKARTA, `${MONDAY} 06:44`);
+      yield* Effect.gen(function* () {
+        yield* publish(SCHOOL_DAYS);
+        yield* mute(true);
+        yield* TestClock.adjust("70 seconds");
+        yield* publish({ monday: [bell("06:47", "Baru", "baru.mp3")] });
+        yield* TestClock.adjust("5 minutes");
+        assert.deepStrictEqual(computer.heard, []);
+        assert.deepStrictEqual(yield* rings(MONDAY), ["06:45 muted", "06:47 muted"]);
+      }).pipe(runGenta);
+    }),
+  );
+
+  it.effect("records the bells of a muted day when the computer was off for the rest of it", () =>
+    Effect.gen(function* () {
+      const { runGenta, setWallClock } = yield* makeComputer(JAKARTA, `${MONDAY} 06:40`);
+      yield* Effect.andThen(publish(SCHOOL_DAYS), mute(true)).pipe(runGenta);
+      yield* setWallClock(`${TUESDAY} 07:00`);
+      yield* Effect.gen(function* () {
+        yield* mute(true);
+        assert.deepStrictEqual(yield* rings(MONDAY), ["06:45 muted"]);
+        assert.deepStrictEqual(yield* rings(TUESDAY), ["06:45 missed"]);
+      }).pipe(runGenta);
+    }),
+  );
+
+  it.effect("mutes a bell that still waits for a speaker", () =>
+    Effect.gen(function* () {
+      const { computer, runGenta } = yield* makeComputer(JAKARTA, `${MONDAY} 06:44`);
+      computer.speaker = false;
+      yield* Effect.gen(function* () {
+        yield* publish(SCHOOL_DAYS);
+        yield* TestClock.adjust("65 seconds");
+        yield* mute(true);
+        computer.speaker = true;
+        yield* TestClock.adjust("2 minutes");
+        assert.deepStrictEqual(computer.heard, []);
+        assert.deepStrictEqual(yield* rings(MONDAY), ["06:45 muted"]);
+      }).pipe(runGenta);
+    }),
+  );
+
+  it.effect(
+    "cuts the bell that rings when the day is muted, and mutes the next in its minute",
+    () =>
+      Effect.gen(function* () {
+        const { computer, runGenta } = yield* makeComputer(JAKARTA, `${MONDAY} 06:44`);
+        yield* Effect.gen(function* () {
+          yield* publish({ monday: [bell("06:45"), bell("06:45", "Doa", "doa.mp3")] });
+          yield* TestClock.adjust("65 seconds");
+          yield* mute(true);
+          assert.deepStrictEqual(computer.cut, ["built-in"]);
+          yield* TestClock.adjust("2 minutes");
+          assert.deepStrictEqual(computer.heard, [`${MONDAY} 06:45 built-in`]);
+          assert.deepStrictEqual(yield* rings(MONDAY), ["06:45 interrupted", "06:45 muted"]);
+        }).pipe(runGenta);
+      }),
+  );
+
+  it.effect("rings by hand at the set volume, on a muted day, without a record", () =>
+    Effect.gen(function* () {
+      const { computer, runGenta } = yield* makeComputer(JAKARTA, `${MONDAY} 06:44`);
+      yield* Effect.gen(function* () {
+        const engine = yield* BellEngine;
+        yield* (yield* RingRecord).setVolume(Volume.make(35));
+        yield* mute(true);
+        yield* engine.ringNow;
+        assert.isTrue(yield* engine.sounding);
+        assert.deepStrictEqual(computer.heard, [`${MONDAY} 06:44 built-in`]);
+        yield* TestClock.adjust("11 seconds");
+        assert.isFalse(yield* engine.sounding);
+        assert.deepStrictEqual(computer.volumes, [35]);
+        assert.deepStrictEqual(computer.cut, []);
+        assert.deepStrictEqual(yield* rings(MONDAY), []);
+      }).pipe(runGenta);
+    }),
+  );
+
+  it.effect("lets a due bell cut a bell that was rung by hand", () =>
+    Effect.gen(function* () {
+      const { computer, runGenta } = yield* makeComputer(JAKARTA, `${MONDAY} 06:44`);
+      computer.stopping = Duration.seconds(3);
+      yield* Effect.gen(function* () {
+        yield* publish({ monday: [bell("06:45", "Masuk", "masuk.mp3")] });
+        yield* TestClock.adjust("55 seconds");
+        yield* (yield* BellEngine).ringNow;
+        yield* TestClock.adjust("7 seconds");
+        assert.deepStrictEqual(computer.heard, [`${MONDAY} 06:44 built-in`]);
+        yield* TestClock.adjust("20 seconds");
+        assert.deepStrictEqual(computer.cut, ["built-in"]);
+        assert.deepStrictEqual(computer.heard, [
+          `${MONDAY} 06:44 built-in`,
+          `${MONDAY} 06:45 masuk.mp3`,
+        ]);
+        assert.deepStrictEqual(yield* rings(MONDAY), ["06:45 rang"]);
+      }).pipe(runGenta);
+    }),
+  );
+
+  it.effect("does not ring by hand over a scheduled bell, and does again after it", () =>
+    Effect.gen(function* () {
+      const { computer, runGenta } = yield* makeComputer(JAKARTA, `${MONDAY} 06:44`);
+      yield* Effect.gen(function* () {
+        const engine = yield* BellEngine;
+        yield* publish({ monday: [bell("06:45", "Masuk", "masuk.mp3")] });
+        yield* TestClock.adjust("65 seconds");
+        yield* engine.ringNow;
+        yield* TestClock.adjust("6 seconds");
+        assert.deepStrictEqual(computer.heard, [`${MONDAY} 06:45 masuk.mp3`]);
+        assert.deepStrictEqual(yield* rings(MONDAY), ["06:45 rang"]);
+        yield* engine.ringNow;
+        assert.deepStrictEqual(computer.heard, [
+          `${MONDAY} 06:45 masuk.mp3`,
+          `${MONDAY} 06:45 built-in`,
+        ]);
+        yield* TestClock.adjust("20 seconds");
+        assert.deepStrictEqual(computer.cut, []);
+      }).pipe(runGenta);
+    }),
+  );
+
+  it.effect("plays one sound when it is asked to ring twice", () =>
+    Effect.gen(function* () {
+      const { computer, runGenta } = yield* makeComputer(JAKARTA, `${MONDAY} 06:44`);
+      yield* Effect.gen(function* () {
+        const engine = yield* BellEngine;
+        yield* engine.ringNow;
+        yield* engine.ringNow;
+        yield* TestClock.adjust("30 seconds");
+        assert.lengthOf(computer.heard, 1);
+      }).pipe(runGenta);
+    }),
+  );
+
+  it.effect("says why a bell cannot ring by hand", () =>
+    Effect.gen(function* () {
+      const { computer, runGenta } = yield* makeComputer(JAKARTA, `${MONDAY} 06:44`);
+      computer.speaker = false;
+      yield* Effect.gen(function* () {
+        const engine = yield* BellEngine;
+        assert.strictEqual((yield* Effect.flip(engine.ringNow))._tag, "NoSpeaker");
+        assert.isFalse(yield* engine.sounding);
+        yield* TestClock.adjust("10 seconds");
+        assert.deepStrictEqual(yield* engine.health, { _tag: "Working" });
+      }).pipe(runGenta);
+    }),
+  );
+
+  it.effect("stops a bell that was rung by hand", () =>
+    Effect.gen(function* () {
+      const { computer, runGenta } = yield* makeComputer(JAKARTA, `${MONDAY} 06:44`);
+      yield* Effect.gen(function* () {
+        const engine = yield* BellEngine;
+        yield* engine.stop;
+        yield* engine.ringNow;
+        yield* TestClock.adjust("2 seconds");
+        yield* engine.stop;
+        assert.isFalse(yield* engine.sounding);
+        assert.deepStrictEqual(computer.cut, ["built-in"]);
+        yield* engine.ringNow;
+        assert.lengthOf(computer.heard, 2);
+      }).pipe(runGenta);
+    }),
+  );
+
+  it.effect("stops a scheduled bell, records it as interrupted, and rings the next one", () =>
+    Effect.gen(function* () {
+      const { computer, runGenta } = yield* makeComputer(JAKARTA, `${MONDAY} 06:44`);
+      yield* Effect.gen(function* () {
+        const engine = yield* BellEngine;
+        yield* publish({
+          monday: [bell("06:45", "Masuk", "masuk.mp3"), bell("06:47", "Doa", "doa.mp3")],
+        });
+        yield* TestClock.adjust("65 seconds");
+        assert.isTrue(yield* engine.sounding);
+        yield* engine.stop;
+        assert.isFalse(yield* engine.sounding);
+        assert.deepStrictEqual(yield* rings(MONDAY), ["06:45 interrupted"]);
+        yield* TestClock.adjust("3 minutes");
+        assert.deepStrictEqual(computer.cut, ["masuk.mp3"]);
+        assert.deepStrictEqual(computer.heard, [
+          `${MONDAY} 06:45 masuk.mp3`,
+          `${MONDAY} 06:47 doa.mp3`,
+        ]);
+        assert.deepStrictEqual(yield* rings(MONDAY), ["06:45 interrupted", "06:47 rang"]);
+      }).pipe(runGenta);
+    }),
+  );
+
+  it.effect("rings the second bell of a minute after the first one was stopped", () =>
+    Effect.gen(function* () {
+      const { computer, runGenta } = yield* makeComputer(JAKARTA, `${MONDAY} 06:44`);
+      yield* Effect.gen(function* () {
+        yield* publish({
+          monday: [bell("06:45", "Masuk", "masuk.mp3"), bell("06:45", "Doa", "doa.mp3")],
+        });
+        yield* TestClock.adjust("62 seconds");
+        yield* (yield* BellEngine).stop;
+        yield* TestClock.adjust("20 seconds");
+        assert.deepStrictEqual(computer.heard, [
+          `${MONDAY} 06:45 masuk.mp3`,
+          `${MONDAY} 06:45 doa.mp3`,
+        ]);
+        assert.deepStrictEqual(yield* rings(MONDAY), ["06:45 interrupted", "06:45 rang"]);
+      }).pipe(runGenta);
+    }),
+  );
+
+  it.effect("learns that the speaker is missing in the minute before a bell", () =>
+    Effect.gen(function* () {
+      const { computer, runGenta } = yield* makeComputer(JAKARTA, `${MONDAY} 06:43`);
+      computer.speaker = false;
+      yield* Effect.gen(function* () {
+        const engine = yield* BellEngine;
+        yield* publish(SCHOOL_DAYS);
+        yield* TestClock.adjust("65 seconds");
+        assert.deepStrictEqual(computer.warmed, [`${MONDAY} 06:44`]);
+        assert.strictEqual(yield* engine.speaker, "absent");
+      }).pipe(runGenta);
+    }),
+  );
+
+  it.effect("looks for the speaker only while someone asks", () =>
+    Effect.gen(function* () {
+      const { computer, runGenta } = yield* makeComputer(JAKARTA, `${MONDAY} 06:00`);
+      computer.preparation = Duration.seconds(1);
+      const askFor = Effect.fnUntraced(function* (seconds: number) {
+        const { speaker } = yield* BellEngine;
+        yield* Effect.repeat(Effect.andThen(TestClock.adjust("1 second"), speaker), {
+          times: seconds - 1,
+        });
+        return yield* speaker;
+      });
+      yield* Effect.gen(function* () {
+        const { speaker } = yield* BellEngine;
+        yield* TestClock.adjust("5 minutes");
+        assert.lengthOf(computer.warmed, 0);
+
+        assert.strictEqual(yield* speaker, "unknown");
+        assert.strictEqual(yield* askFor(50), "present");
+        assert.lengthOf(computer.warmed, 1);
+
+        computer.speaker = false;
+        assert.strictEqual(yield* askFor(20), "absent");
+        assert.lengthOf(computer.warmed, 2);
+        computer.speaker = true;
+        assert.strictEqual(yield* askFor(15), "present");
+
+        yield* TestClock.adjust("10 minutes");
+        assert.lengthOf(computer.warmed, 3);
+        assert.strictEqual(yield* speaker, "unknown");
+      }).pipe(runGenta);
+    }),
+  );
+
+  it.effect("learns about the speaker from a bell, and does not look while one plays", () =>
+    Effect.gen(function* () {
+      const { computer, runGenta } = yield* makeComputer(JAKARTA, `${MONDAY} 06:00`);
+      computer.soundLength = Duration.minutes(3);
+      yield* Effect.gen(function* () {
+        const engine = yield* BellEngine;
+        yield* engine.ringNow;
+        assert.strictEqual(yield* engine.speaker, "present");
+        yield* TestClock.adjust("90 seconds");
+        yield* engine.speaker;
+        yield* TestClock.adjust("1 second");
+        assert.lengthOf(computer.warmed, 0);
+        yield* TestClock.adjust("2 minutes");
+        assert.strictEqual(yield* engine.speaker, "present");
+      }).pipe(runGenta);
+    }),
+  );
+
+  it.effect("does not trust the speaker after a bell that failed", () =>
+    Effect.gen(function* () {
+      const { computer, runGenta } = yield* makeComputer(JAKARTA, `${MONDAY} 06:44`);
+      computer.playerBreaks = true;
+      yield* Effect.gen(function* () {
+        const engine = yield* BellEngine;
+        yield* publish(SCHOOL_DAYS);
+        yield* TestClock.adjust("61 seconds");
+        assert.deepStrictEqual(yield* rings(MONDAY), ["06:45 failed player-failed"]);
+        assert.strictEqual(yield* engine.speaker, "unknown");
+        computer.speaker = false;
+        yield* TestClock.adjust("10 seconds");
+        yield* engine.speaker;
+        yield* TestClock.adjust("1 second");
+        assert.strictEqual(yield* engine.speaker, "absent");
       }).pipe(runGenta);
     }),
   );

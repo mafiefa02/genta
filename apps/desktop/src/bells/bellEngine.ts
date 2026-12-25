@@ -1,37 +1,56 @@
 import * as Cause from "effect/Cause";
 import * as Context from "effect/Context";
 import * as DateTime from "effect/DateTime";
+import * as Deferred from "effect/Deferred";
 import * as Duration from "effect/Duration";
 import * as Effect from "effect/Effect";
-import type * as Fiber from "effect/Fiber";
+import * as Exit from "effect/Exit";
+import * as Fiber from "effect/Fiber";
 import * as FiberHandle from "effect/FiberHandle";
 import * as Layer from "effect/Layer";
+import * as Option from "effect/Option";
 import * as Ref from "effect/Ref";
 import * as Result from "effect/Result";
 import * as Semaphore from "effect/Semaphore";
 
+import type { Health } from "./health.ts";
 import { LocalClock } from "./localClock.ts";
 import type { LocalMinute } from "./localTime.ts";
 import { type RecordError, type Ring, RingRecord } from "./ringRecord.ts";
-import { PlayerFailed, type Sound, SoundPlayer } from "./soundPlayer.ts";
+import {
+  PlayerFailed,
+  type PlayerError,
+  PROBLEMS,
+  type Sound,
+  SoundPlayer,
+  type SpeakerState,
+} from "./soundPlayer.ts";
+import { watchSpeaker } from "./speakerWatch.ts";
 
 const LONGEST_WAIT = Duration.seconds(5);
 const RETRY_WAIT = Duration.seconds(2);
 
-const PROBLEMS = {
-  NoSpeaker: "no-speaker",
-  SoundUnplayable: "sound-unplayable",
-  PlayerFailed: "player-failed",
-} as const;
-
-export type Health =
-  | { readonly _tag: "Working" }
-  | { readonly _tag: "Failing"; readonly since: DateTime.Utc; readonly why: string };
-
 /** Rings the bells of the live week for as long as its layer lives. */
 export class BellEngine extends Context.Service<
   BellEngine,
-  { readonly health: Effect.Effect<Health> }
+  {
+    readonly health: Effect.Effect<Health>;
+    /** Mutes the bells of today, also the one that rings now. The mute ends with the date. */
+    readonly setMuted: (muted: boolean) => Effect.Effect<void, RecordError>;
+    readonly sounding: Effect.Effect<boolean>;
+    /**
+     * Plays the bell that ships with Genta, and ends when the sound has started. It is no bell of
+     * the week, so nothing records it. It does nothing while another bell has its turn.
+     */
+    readonly ringNow: Effect.Effect<void, PlayerError | RecordError>;
+    /**
+     * What Genta knows about the speaker now. While someone asks, it also looks in the background
+     * from time to time, but never while a sound plays.
+     */
+    readonly speaker: Effect.Effect<SpeakerState>;
+    /** Cuts the sound that plays, and ends when it is silent. */
+    readonly stop: Effect.Effect<void>;
+  }
 >()("genta/bells/BellEngine") {
   static readonly layer = Layer.effect(
     BellEngine,
@@ -39,6 +58,7 @@ export class BellEngine extends Context.Service<
       const clock = yield* LocalClock;
       const player = yield* SoundPlayer;
       const record = yield* RingRecord;
+      const speaker = yield* watchSpeaker(player);
 
       const health = yield* Ref.make<Health>({ _tag: "Working" });
       const reportFailure = Effect.fnUntraced(function* (cause: Cause.Cause<unknown>) {
@@ -62,6 +82,7 @@ export class BellEngine extends Context.Service<
       const ready = (sound: Sound) =>
         player.ready(sound).pipe(
           Effect.catchDefect((cause) => Effect.fail(new PlayerFailed({ cause }))),
+          speaker.learnFrom,
           Effect.tapError((error) => Effect.logWarning(error)),
         );
 
@@ -79,6 +100,19 @@ export class BellEngine extends Context.Service<
           }),
         );
 
+      let sounding = false;
+      const soundOut = (play: Effect.Effect<void, PlayerFailed>) =>
+        Effect.suspend(() => {
+          sounding = true;
+          return speaker.learnFrom(play);
+        }).pipe(
+          Effect.ensuring(
+            Effect.sync(() => {
+              sounding = false;
+            }),
+          ),
+        );
+
       const ringBell = Effect.fn("BellEngine.ringBell")(function* (ring: Ring) {
         const prepared = yield* Effect.result(prepare(ring.sound));
         if (Result.isFailure(prepared)) {
@@ -86,12 +120,13 @@ export class BellEngine extends Context.Service<
           return;
         }
         const { play, problem } = prepared.success;
+        const volume = yield* record.volume;
         if ((yield* clock.minute) !== ring.minute) return;
 
         yield* Effect.uninterruptibleMask((restore) =>
           Effect.gen(function* () {
             if (!(yield* record.claim(ring, problem))) return;
-            const state = yield* restore(play).pipe(
+            const state = yield* restore(soundOut(play(volume))).pipe(
               Effect.matchCauseEffect({
                 onSuccess: () => Effect.succeed("rang" as const),
                 onFailure: (cause) =>
@@ -108,22 +143,23 @@ export class BellEngine extends Context.Service<
       const ringMinute = Effect.fn("BellEngine.ringMinute")(function* (minute: LocalMinute) {
         while ((yield* clock.minute) === minute) {
           const waiting = yield* record.waiting(minute);
-          if (waiting.length === 0) return;
           // Every bell gets its turn before the wait, so one that cannot play does not silence the
           // others in its minute.
           yield* Effect.forEach(waiting, ringBell, { discard: true });
+          // The turn ends with the last bell, so the user can ring by hand at once.
+          if ((yield* record.waiting(minute)).length === 0) return;
           yield* Effect.sleep(RETRY_WAIT);
         }
       });
 
-      const bells = yield* FiberHandle.make();
-      const speaker = yield* Semaphore.make(1);
+      const turn = yield* FiberHandle.make();
+      const takeTurn = yield* FiberHandle.runtime(turn)();
+      const oneSound = yield* Semaphore.make(1);
       // The new fiber waits until every older sound has stopped, and the look does not. So a player
       // that hangs cannot stop the clock.
       const startRinging = (minute: LocalMinute) =>
-        FiberHandle.run(
-          bells,
-          speaker.withPermit(ringMinute(minute)).pipe(
+        takeTurn(
+          oneSound.withPermit(ringMinute(minute)).pipe(
             Effect.onError((cause) =>
               Effect.sync(() => {
                 if (!Cause.hasInterruptsOnly(cause)) unreported = [...unreported, cause];
@@ -131,28 +167,54 @@ export class BellEngine extends Context.Service<
             ),
           ),
         );
-      const warming = yield* FiberHandle.make();
+
+      const ringByHand = Effect.fn("BellEngine.ringByHand")(
+        function* (started: Deferred.Deferred<void, PlayerError | RecordError>) {
+          const { play } = yield* ready(null);
+          const volume = yield* record.volume;
+          yield* soundOut(Effect.andThen(Deferred.succeed(started, undefined), play(volume))).pipe(
+            Effect.tapError((error) => Effect.logError(error)),
+          );
+        },
+        Effect.scoped,
+        (ringing) => oneSound.withPermit(ringing),
+        (ringing, started) =>
+          Effect.onExit(ringing, (exit) =>
+            Deferred.done(
+              started,
+              // A bell that was due, or a stop, came first. That is no failure.
+              Exit.isFailure(exit) && !Cause.hasInterruptsOnly(exit.cause) ? exit : Exit.void,
+            ),
+          ),
+      );
+      const ringNow = Effect.gen(function* () {
+        const started = yield* Deferred.make<void, PlayerError | RecordError>();
+        // Nothing can run between the check and the start.
+        yield* Effect.suspend(() => {
+          if (Option.isSome(FiberHandle.getUnsafe(turn))) return Effect.void;
+          takeTurn(ringByHand(started));
+          return Deferred.await(started);
+        });
+      });
+
       let current:
         | { readonly minute: LocalMinute; readonly fiber: Fiber.Fiber<void, RecordError> }
         | undefined;
       let warmedIn: LocalMinute | undefined;
 
       const look = Effect.gen(function* () {
-        // The last fiber ends after all older ones, so no bell is being rung when it is done.
         if (current?.fiber.pollUnsafe() !== undefined) current = undefined;
-        if (current === undefined) yield* record.interruptRinging;
+        // Whoever rings a bell holds the permit, so no bell is being rung while it is free.
+        yield* oneSound.withPermitsIfAvailable(1)(record.interruptRinging);
 
         const { minute, waiting, bellNextMinute } = yield* record.catchUp;
         if (waiting.length > 0 && current?.minute !== minute) {
-          current = { minute, fiber: yield* startRinging(minute) };
+          current = { minute, fiber: startRinging(minute) };
         }
         // Once a minute, because each call may open a window.
         const warmIn = bellNextMinute ? minute : undefined;
         if (warmIn !== undefined && warmIn !== warmedIn) {
-          yield* FiberHandle.run(
-            warming,
-            Effect.catchDefect(player.warm, (defect) => Effect.logWarning(defect)),
-          );
+          yield* speaker.warm;
         }
         warmedIn = warmIn;
       });
@@ -174,7 +236,17 @@ export class BellEngine extends Context.Service<
         Effect.forkScoped,
       );
 
-      return BellEngine.of({ health: Ref.get(health) });
+      return BellEngine.of({
+        health: Ref.get(health),
+        setMuted: Effect.fn("BellEngine.setMuted")(function* (muted) {
+          yield* record.setMuted(muted);
+          if (muted && current !== undefined) yield* Fiber.interrupt(current.fiber);
+        }),
+        sounding: Effect.sync(() => sounding),
+        ringNow,
+        speaker: Effect.suspend(() => speaker.ask({ mayLook: !sounding })),
+        stop: FiberHandle.clear(turn),
+      });
     }),
   );
 }

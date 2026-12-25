@@ -50,8 +50,22 @@ const createTables = Effect.gen(function* () {
   yield* sql`CREATE INDEX ring_ringing ON ring (id) WHERE state = 'ringing'`;
 });
 
+const addVolume = Effect.gen(function* () {
+  const sql = yield* SqlClient.SqlClient;
+  yield* sql`ALTER TABLE engine ADD COLUMN volume INTEGER NOT NULL DEFAULT 100`;
+});
+
+const addMute = Effect.gen(function* () {
+  const sql = yield* SqlClient.SqlClient;
+  yield* sql`ALTER TABLE engine ADD COLUMN muted_on TEXT`;
+});
+
 const migrations = SqliteMigrator.layer({
-  loader: SqliteMigrator.fromRecord({ "0001_create_tables": createTables }),
+  loader: SqliteMigrator.fromRecord({
+    "0001_create_tables": createTables,
+    "0002_add_volume": addVolume,
+    "0003_add_mute": addMute,
+  }),
 });
 
 // A claim must survive a power cut, or the bell could ring again after the restart.

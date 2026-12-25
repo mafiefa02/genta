@@ -1,0 +1,8 @@
+# Genta verification map
+
+Each file says what a user can do, how to reach it, how the harness drives it, and what proves it. Read [the skill](../SKILL.md) first.
+
+- [Ring bells](ring-bells.md): bells of the live week, restarts, a missing speaker, and the time zone.
+- [Start and tray](start-and-tray.md): the window, the tray, the login entry, and the message when no bell can ring.
+
+Every check starts from a new profile that `smoke.ts` makes. The checks build on each other, so their order in `smoke.ts` matters. Report a check that did not run as not run, with the reason.

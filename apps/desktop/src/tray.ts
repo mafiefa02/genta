@@ -1,0 +1,62 @@
+import * as Effect from "effect/Effect";
+import * as Electron from "electron";
+// oxlint-disable-next-line effecttsgo/node-builtin-import -- Electron takes plain Node paths.
+import * as NodePath from "node:path";
+
+import { canStartAtLogin, startsAtLogin } from "./startAtLogin.ts";
+
+const trayIcon = () =>
+  process.platform === "win32"
+    ? NodePath.join(__dirname, "../build/icon.ico")
+    : Electron.nativeImage
+        .createFromPath(NodePath.join(__dirname, "../build/icon.png"))
+        .resize({ width: 18, height: 18 });
+
+type TrayOptions = {
+  readonly hardwareAcceleration: boolean;
+  readonly open: () => void;
+  readonly onToggleAcceleration: (item: Electron.MenuItem) => void;
+  readonly onToggleStartAtLogin: (item: Electron.MenuItem) => void;
+};
+
+const makeMenu = (options: TrayOptions) => {
+  const startAtLogin = new Electron.MenuItem({
+    label: "Jalankan saat Windows dimulai",
+    type: "checkbox",
+    visible: canStartAtLogin,
+    click: options.onToggleStartAtLogin,
+  });
+  const menu = Electron.Menu.buildFromTemplate([
+    { label: "Buka Genta", click: options.open },
+    startAtLogin,
+    // In the tray, because a broken graphics driver can leave the window blank.
+    {
+      label: "Akselerasi grafis",
+      type: "checkbox",
+      checked: options.hardwareAcceleration,
+      click: options.onToggleAcceleration,
+    },
+    { type: "separator" },
+    { label: "Keluar", click: () => Electron.app.quit() },
+  ]);
+  if (canStartAtLogin) {
+    // Task Manager can turn the entry off while Genta runs.
+    menu.on("menu-will-show", () => {
+      startAtLogin.checked = startsAtLogin();
+    });
+  }
+  return menu;
+};
+
+export const makeTray = (options: TrayOptions) =>
+  Effect.acquireRelease(
+    Effect.sync(() => {
+      const tray = new Electron.Tray(trayIcon());
+      const menu = makeMenu(options);
+      tray.setToolTip("Genta");
+      tray.setContextMenu(menu);
+      tray.on("click", options.open);
+      return { tray, menu };
+    }),
+    ({ tray }) => Effect.sync(() => tray.destroy()),
+  );

@@ -41,6 +41,8 @@ export const toMinute = (date: LocalDate, time: LocalTime) => LocalMinute.make(`
 
 export const dateOf = (minute: LocalMinute) => LocalDate.make(minute.slice(0, 10));
 
+export const timeOf = (minute: LocalMinute) => LocalTime.make(minute.slice(11));
+
 /** Takes the local date and time that `instant` shows in its own time zone. */
 export const minuteOf = (instant: DateTime.DateTime) =>
   LocalMinute.make(DateTime.formatIsoOffset(instant).slice(0, 16).replace("T", " "));

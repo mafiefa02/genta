@@ -23,13 +23,10 @@ import {
 } from "./localTime.ts";
 import { type Bell, type ScheduleId, Week } from "./schedule.ts";
 import { Schedules } from "./schedules.ts";
-import { Sound } from "./soundPlayer.ts";
+import { Problem, Sound, Volume } from "./soundPlayer.ts";
 
 const HISTORY_DAYS = 31;
 const LAST_TIME = LocalTime.make("23:59");
-
-const Problem = Schema.Literals(["no-speaker", "sound-unplayable", "player-failed"]);
-export type Problem = typeof Problem.Type;
 
 const RingState = Schema.Literals([
   "waiting",
@@ -38,6 +35,7 @@ const RingState = Schema.Literals([
   "rang",
   "interrupted",
   "failed",
+  "muted",
 ]);
 type RingState = typeof RingState.Type;
 
@@ -60,7 +58,11 @@ const EngineRow = Schema.Struct({
   position: Schema.NullOr(LocalMinute),
   /** The position before the clock jumped by more than `HISTORY_DAYS`. */
   return_to: Schema.NullOr(LocalMinute),
+  volume: Volume,
+  /** The date on which no bell of the live week makes a sound. */
+  muted_on: Schema.NullOr(LocalDate),
 });
+type EngineRow = typeof EngineRow.Type;
 
 type ComingBell = Pick<Bell, "name" | "sound"> & { readonly minute: LocalMinute };
 
@@ -75,8 +77,30 @@ export type Day = {
   readonly coming: ReadonlyArray<ComingBell>;
 };
 
+/** A bell of the minute rang, tried to ring, or was muted. The minute never rings again. */
+const isOver = (rings: ReadonlyArray<Ring>) =>
+  rings.some(({ state }) => state !== "waiting" && state !== "withdrawn");
+
+/** What the screen shows about the bells, at one reading of the clock. */
+type Overview = {
+  readonly minute: LocalMinute;
+  readonly today: Day;
+  /** The first bell of the next seven days that has not had its minute and is not muted. */
+  readonly next: Pick<ComingBell, "minute" | "name"> | null;
+  readonly liveWeek: Week;
+  readonly muted: boolean;
+  readonly volume: Volume;
+};
+
 const earliest = Order.min<LocalMinute>(Order.String);
 const latest = Order.max<LocalMinute>(Order.String);
+
+/**
+ * The loop may be behind the clock. A bell that it could not record yet is still to come, or no list
+ * would show it.
+ */
+const reachedBy = ({ position }: EngineRow, now: LocalMinute) =>
+  position === null ? now : earliest(position, now);
 
 /** The bells of the week in the minutes after `after`, up to and including `until`. */
 const bellsBetween = (week: Week, after: LocalMinute, until: LocalMinute) => {
@@ -125,6 +149,14 @@ export class RingRecord extends Context.Service<
     readonly publish: (
       id: ScheduleId,
     ) => Effect.Effect<void, RecordError | Cause.NoSuchElementError>;
+    /** Mutes the bells of today that have not been claimed, or lets the later ones ring again. */
+    readonly setMuted: (muted: boolean) => Effect.Effect<void, RecordError>;
+    /** Every sound that starts from now on plays at it. */
+    readonly volume: Effect.Effect<Volume, RecordError>;
+    readonly setVolume: (volume: Volume) => Effect.Effect<void, SqlError.SqlError>;
+    readonly liveWeek: Effect.Effect<Week, RecordError>;
+    /** It never writes. */
+    readonly overview: Effect.Effect<Overview, RecordError>;
     readonly day: (date: LocalDate) => Effect.Effect<Day, RecordError>;
   }
 >()("genta/bells/RingRecord") {
@@ -138,7 +170,7 @@ export class RingRecord extends Context.Service<
       const readEngine = SqlSchema.findOne({
         Request: Schema.Void,
         Result: EngineRow,
-        execute: () => sql`SELECT live_week, position, return_to FROM engine`,
+        execute: () => sql`SELECT * FROM engine`,
       })().pipe(Effect.catchTags({ NoSuchElementError: Effect.die }));
 
       const ringsOf = SqlSchema.findAll({
@@ -166,16 +198,17 @@ export class RingRecord extends Context.Service<
         bells: ReadonlyArray<ComingBell>,
         recorded: ReadonlyArray<Ring>,
         now: LocalMinute,
+        mutedOn: LocalDate | null,
       ) {
         const ringsByMinute = Arr.groupBy(recorded, (ring) => ring.minute);
-        for (const due of Object.values(Arr.groupBy(bells, (bell) => bell.minute))) {
-          const unmatched = [...(ringsByMinute[due[0].minute] ?? [])];
-          const isClaimed = unmatched.some(
-            ({ state }) => state !== "waiting" && state !== "withdrawn",
-          );
-          if (!isClaimed && unmatched.some(({ state }) => state === "waiting")) continue;
+        for (const together of Object.values(Arr.groupBy(bells, (bell) => bell.minute))) {
+          const [{ minute }] = together;
+          const unmatched = [...(ringsByMinute[minute] ?? [])];
+          const minuteIsOver = isOver(unmatched);
+          const due = dateOf(minute) === mutedOn ? "muted" : "waiting";
+          if (!minuteIsOver && unmatched.some(({ state }) => state === "waiting")) continue;
 
-          for (const [place, bell] of due.entries()) {
+          for (const [place, bell] of together.entries()) {
             const index = unmatched.findIndex(
               ({ name, sound }) => name === bell.name && sound === bell.sound,
             );
@@ -183,13 +216,16 @@ export class RingRecord extends Context.Service<
             const [ring] = index === -1 ? [] : unmatched.splice(index, 1);
             if (ring === undefined) {
               // A minute that rang under a wrong date does not ring again, not even with a new bell.
-              const state = isClaimed ? "withdrawn" : "waiting";
+              const state = minuteIsOver ? "withdrawn" : due;
               yield* sql`INSERT INTO ring ${sql.insert({ ...bell, place, state })}`;
-            } else if (!isClaimed) {
-              // This minute has its chance again. For a minute in the past, the problem is still the
-              // only known reason.
-              const problem = ring.minute === now ? null : ring.problem;
-              yield* sql`UPDATE ring SET state = 'waiting', place = ${place}, problem = ${problem} WHERE id = ${ring.id}`;
+            } else if (!minuteIsOver) {
+              // This minute has its chance again. A ring in the past was missed before, and stays
+              // so on a muted day too. Its problem is still the only known reason.
+              const { state, problem } =
+                minute === now
+                  ? { state: due, problem: null }
+                  : { state: "waiting", problem: ring.problem };
+              yield* sql`UPDATE ring SET state = ${state}, place = ${place}, problem = ${problem} WHERE id = ${ring.id}`;
             }
           }
         }
@@ -199,7 +235,12 @@ export class RingRecord extends Context.Service<
       // position that a publish has just saved, and would look like a clock that was set back.
       const catchUp = Effect.gen(function* () {
         const now = yield* clock.minute;
-        const { live_week: week, position, return_to: setAside } = yield* readEngine;
+        const {
+          live_week: week,
+          position,
+          return_to: setAside,
+          muted_on: mutedOn,
+        } = yield* readEngine;
 
         if (now !== position) {
           const wasSetBack = position !== null && now < position;
@@ -232,6 +273,7 @@ export class RingRecord extends Context.Service<
             bellsBetween(week, after, now),
             yield* ringsBetween({ after, until: now }),
             now,
+            mutedOn,
           );
 
           const returnTo = hasReturned ? null : jumpedFar ? position : setAside;
@@ -241,9 +283,39 @@ export class RingRecord extends Context.Service<
         return {
           minute: now,
           waiting: yield* waiting(now),
-          bellNextMinute: bellsBetween(week, now, addMinutes(now, 1)).length > 0,
+          bellNextMinute: bellsBetween(week, now, addMinutes(now, 1)).some(
+            ({ minute }) => dateOf(minute) !== mutedOn,
+          ),
         };
       }).pipe(sql.withTransaction);
+
+      const dayAt = Effect.fnUntraced(function* (
+        date: LocalDate,
+        now: LocalMinute,
+        engine: EngineRow,
+      ) {
+        const reached = reachedBy(engine, now);
+        const rings = (yield* ringsOf(date)).filter(
+          ({ state, minute }) => state !== "withdrawn" || minute <= reached,
+        );
+        // A minute that rang under a wrong date does not ring again.
+        const recorded = new Set(Arr.map(rings, ({ minute }) => minute));
+        const yesterdayEnd = toMinute(addDays(date, -1), LAST_TIME);
+        return {
+          rings: Arr.map(rings, (ring) => ({
+            ...Struct.omit(ring, ["state"]),
+            status: statusOf(ring, now),
+          })),
+          coming:
+            date === dateOf(now)
+              ? bellsBetween(
+                  engine.live_week,
+                  latest(reached, yesterdayEnd),
+                  toMinute(date, LAST_TIME),
+                ).filter(({ minute }) => !recorded.has(minute))
+              : [],
+        };
+      });
 
       return RingRecord.of({
         catchUp,
@@ -273,32 +345,47 @@ export class RingRecord extends Context.Service<
           yield* sql`UPDATE engine SET live_week = ${week}`;
         }, sql.withTransaction),
 
-        day: Effect.fn("RingRecord.day")(function* (date) {
+        // Like a publish, it first records the bells that passed before it.
+        setMuted: Effect.fn("RingRecord.setMuted")(function* (muted) {
+          const { minute } = yield* catchUp;
+          if (muted) {
+            yield* sql`UPDATE ring SET state = 'muted', problem = NULL WHERE minute = ${minute} AND state = 'waiting'`;
+          }
+          yield* sql`UPDATE engine SET muted_on = ${muted ? dateOf(minute) : null}`;
+        }, sql.withTransaction),
+
+        volume: Effect.map(readEngine, ({ volume }) => volume),
+        setVolume: (volume) => sql`UPDATE engine SET volume = ${volume}`,
+
+        liveWeek: Effect.map(readEngine, ({ live_week }) => live_week),
+
+        overview: Effect.gen(function* () {
           const now = yield* clock.minute;
-          const { live_week: week, position } = yield* readEngine;
-          // The loop may be behind the clock. A bell that it could not record yet is still to come,
-          // or no list would show it.
-          const reached = position === null ? now : earliest(position, now);
-          const rings = (yield* ringsOf(date)).filter(
-            ({ state, minute }) => state !== "withdrawn" || minute <= reached,
-          );
-          // A minute that rang under a wrong date does not ring again.
-          const recorded = new Set(Arr.map(rings, ({ minute }) => minute));
-          const yesterdayEnd = toMinute(addDays(date, -1), LAST_TIME);
+          const engine = yield* readEngine;
+          const date = dateOf(now);
+          const today = yield* dayAt(date, now, engine);
+
+          // The bells of this minute are in the record, unless the loop is behind the clock.
+          const after = latest(reachedBy(engine, now), addMinutes(now, -1));
+          const until = toMinute(addDays(date, 7), LAST_TIME);
+          const ahead = Arr.groupBy(yield* ringsBetween({ after, until }), ({ minute }) => minute);
+          const next =
+            today.rings.find(({ status }) => status === "waiting") ??
+            bellsBetween(engine.live_week, after, until).find(
+              ({ minute }) => dateOf(minute) !== engine.muted_on && !isOver(ahead[minute] ?? []),
+            );
           return {
-            rings: Arr.map(rings, (ring) => ({
-              ...Struct.omit(ring, ["state"]),
-              status: statusOf(ring, now),
-            })),
-            coming:
-              date === dateOf(now)
-                ? bellsBetween(
-                    week,
-                    latest(reached, yesterdayEnd),
-                    toMinute(date, LAST_TIME),
-                  ).filter(({ minute }) => !recorded.has(minute))
-                : [],
+            minute: now,
+            today,
+            next: next ?? null,
+            liveWeek: engine.live_week,
+            muted: engine.muted_on === date,
+            volume: engine.volume,
           };
+        }).pipe(sql.withTransaction),
+
+        day: Effect.fn("RingRecord.day")(function* (date) {
+          return yield* dayAt(date, yield* clock.minute, yield* readEngine);
         }, sql.withTransaction),
       });
     }),
