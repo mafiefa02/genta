@@ -5,15 +5,19 @@ import * as Option from "effect/Option";
 import * as PubSub from "effect/PubSub";
 import * as Schema from "effect/Schema";
 
-import { Reply, Update } from "./bridge.ts";
-import { Command, SoundCommand } from "./contract.ts";
+import { CalendarReply, Reply, Update } from "./bridge.ts";
+import { CalendarCommand, Command, SoundCommand } from "./contract.ts";
 import { Screen } from "./screen.ts";
 
 const LOOK_AGAIN_AFTER = "1 second";
 
-const decodeCommand = Schema.decodeUnknownEffect(Schema.Union([Command, SoundCommand]));
+const decodeCommand = Schema.decodeUnknownEffect(
+  Schema.Union([Command, SoundCommand, CalendarCommand]),
+);
 const isSoundCommand = Schema.is(SoundCommand);
+const isCalendarCommand = Schema.is(CalendarCommand);
 const encodeReply = Schema.encodeSync(Reply);
+const encodeCalendarReply = Schema.encodeSync(CalendarReply);
 const encodeUpdate = Schema.encodeSync(Update);
 
 const DONE = encodeReply({ _tag: "Done" });
@@ -31,7 +35,7 @@ export const makeWindowLink = Effect.gen(function* () {
   const screen = yield* Screen;
   const commandEnds = yield* PubSub.sliding<void>(1);
 
-  const { sounds } = screen;
+  const { sounds, calendar } = screen;
 
   const addSound = Effect.fnUntraced(function* (chooseFile: ChooseFile) {
     const file = yield* chooseFile;
@@ -39,16 +43,30 @@ export const makeWindowLink = Effect.gen(function* () {
     return encodeReply({ _tag: "Added", sound: yield* sounds.add(file) });
   });
 
-  const obey = (command: Command | SoundCommand, chooseFile: ChooseFile) =>
-    isSoundCommand(command)
-      ? SoundCommand.match(command, {
-          ChooseUsualSound: ({ sound }) => Effect.as(sounds.chooseUsual(sound), DONE),
-          AddSound: () => addSound(chooseFile),
-          RemoveSound: ({ sound }) => Effect.as(sounds.remove(sound), DONE),
-          HearSound: ({ sound }) => Effect.as(sounds.hear(sound), DONE),
-          StopHearing: () => Effect.as(sounds.stopHearing, DONE),
-        })
-      : Effect.as(screen.run(command), DONE);
+  const obeySound = (command: SoundCommand, chooseFile: ChooseFile) =>
+    SoundCommand.match(command, {
+      ChooseUsualSound: ({ sound }) => Effect.as(sounds.chooseUsual(sound), DONE),
+      AddSound: () => addSound(chooseFile),
+      RemoveSound: ({ sound }) => Effect.as(sounds.remove(sound), DONE),
+      HearSound: ({ sound }) => Effect.as(sounds.hear(sound), DONE),
+      StopHearing: () => Effect.as(sounds.stopHearing, DONE),
+    });
+
+  const obeyCalendar = (command: CalendarCommand) =>
+    CalendarCommand.match(command, {
+      SaveCalendar: (saved) => calendar.save(saved.calendar),
+      EndRow: ({ id }) => calendar.endRow(id),
+      UndoEnd: () => calendar.undoEnd,
+    }).pipe(Effect.as(DONE));
+
+  const obey = Effect.fnUntraced(function* (
+    command: Command | SoundCommand | CalendarCommand,
+    chooseFile: ChooseFile,
+  ) {
+    if (isSoundCommand(command)) return yield* obeySound(command, chooseFile);
+    if (isCalendarCommand(command)) return yield* obeyCalendar(command);
+    return yield* Effect.as(screen.run(command), DONE);
+  });
 
   /** Fails when the message is no command. */
   const run = Effect.fn("WindowLink.run")(function* (message: unknown, chooseFile: ChooseFile) {
@@ -59,6 +77,9 @@ export const makeWindowLink = Effect.gen(function* () {
       Effect.catchTags({
         CommandFailed: ({ reason }) => Effect.succeed(encodeReply({ _tag: "Failed", reason })),
         SoundRefused: ({ why }) => Effect.succeed(encodeReply({ _tag: "Refused", why })),
+        RowsOverlap: ({ rows }) =>
+          Effect.succeed(encodeCalendarReply({ _tag: "Overlapping", rows })),
+        CalendarOutdated: () => Effect.succeed(encodeCalendarReply({ _tag: "Outdated" })),
       }),
     );
   });

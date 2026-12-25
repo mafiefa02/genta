@@ -7,9 +7,26 @@ import type * as PlatformError from "effect/PlatformError";
 import * as SqlClient from "effect/sql/SqlClient";
 
 import { BellEngine } from "../bells/bellEngine.ts";
-import { timeOf } from "../bells/localTime.ts";
+import {
+  type CalendarOutdated,
+  changeToday,
+  kindOfDay,
+  overlapOf,
+  planFrom,
+  RowsOverlap,
+  toRowName,
+  withHistory,
+} from "../bells/calendar.ts";
+import { LocalClock } from "../bells/localClock.ts";
+import { addDays, dateOf, type LocalDate, timeOf } from "../bells/localTime.ts";
 import { type Day, type RecordError, RingRecord } from "../bells/ringRecord.ts";
-import { ScheduleId, toRingingPlan, type WeekPlan } from "../bells/schedule.ts";
+import {
+  type Calendar,
+  type CalendarRowId,
+  ScheduleId,
+  toRingingPlan,
+  type WeekPlan,
+} from "../bells/schedule.ts";
 import { Schedules } from "../bells/schedules.ts";
 import { type PlayerError, PROBLEMS, type Sound, type SoundFile } from "../bells/soundPlayer.ts";
 import { SoundFolder } from "../sound/soundFolder.ts";
@@ -29,6 +46,12 @@ const explain = (error: PlayerError | RecordError | PlatformError.PlatformError)
 const explainSound = (error: Parameters<typeof explain>[0] | SoundRefused) =>
   error._tag === "SoundRefused" ? error : explain(error);
 
+/** Genta changed nothing, although nothing is broken. */
+type CalendarRefused = CalendarOutdated | RowsOverlap;
+
+const explainDates = (error: RecordError | CalendarRefused) =>
+  error._tag === "CalendarOutdated" || error._tag === "RowsOverlap" ? error : explain(error);
+
 /** A ring of the record as a bell of today. */
 export const bellOf = ({ minute, name, status, problem }: Day["rings"][number]) => ({
   time: timeOf(minute),
@@ -41,7 +64,9 @@ export const bellOf = ({ minute, name, status, problem }: Day["rings"][number]) 
 const usesOf = (plan: WeekPlan) => {
   const uses = new Map<SoundFile, number>();
   if (plan.usualSound !== null) uses.set(plan.usualSound, 0);
-  for (const { sound } of Object.values(toRingingPlan(plan).week).flat()) {
+  const { week, calendar } = toRingingPlan(plan);
+  const weeks = [week, calendar.later?.week, ...calendar.rows.map(({ bells }) => bells)];
+  for (const { sound } of weeks.flatMap((each) => (each ? Object.values(each).flat() : []))) {
     if (sound !== null) uses.set(sound, (uses.get(sound) ?? 0) + 1);
   }
   return uses;
@@ -59,6 +84,8 @@ const describeSounds = ({ live, draft }: Plans, present: ReadonlyArray<SoundFile
     isUsed: uses.live.has(sound) || uses.draft.has(sound),
   }));
 };
+
+const hasBells = (week: WeekPlan["week"]) => Object.values(week).some((bells) => bells.length > 0);
 
 /** What the screen shows, and what it can ask Genta to do. It knows no window. */
 export class Screen extends Context.Service<
@@ -78,18 +105,26 @@ export class Screen extends Context.Service<
       readonly hear: (sound: Sound) => Effect.Effect<void, CommandFailed>;
       readonly stopHearing: Effect.Effect<void>;
     };
+    /** What a `CalendarCommand` can ask for. */
+    readonly calendar: {
+      /** Saves the rows and the later start in the draft. */
+      readonly save: (calendar: Calendar) => Effect.Effect<void, CommandFailed | CalendarRefused>;
+      readonly endRow: (id: CalendarRowId) => Effect.Effect<void, CommandFailed | CalendarRefused>;
+      readonly undoEnd: Effect.Effect<void, CommandFailed | CalendarRefused>;
+    };
   }
 >()("genta/screen/Screen") {
   static readonly layer = Layer.effect(
     Screen,
     Effect.gen(function* () {
       const sql = yield* SqlClient.SqlClient;
+      const clock = yield* LocalClock;
       const engine = yield* BellEngine;
       const record = yield* RingRecord;
       const schedules = yield* Schedules;
       const folder = yield* SoundFolder;
 
-      // Until the user saves a draft, there is nothing that differs from the live week.
+      // Until the user saves a draft, there is nothing that differs from the live plan.
       const draftOver = (live: WeekPlan) =>
         Effect.catchTags(schedules.weekPlan(DRAFT), {
           NoSuchElementError: () => Effect.succeed(live),
@@ -104,11 +139,14 @@ export class Screen extends Context.Service<
 
       const readSaved = Effect.gen(function* () {
         const overview = yield* record.overview;
-        return { ...overview, draft: yield* draftOver(overview.live) };
+        const date = dateOf(overview.minute);
+        const [live, draft] = [overview.live, yield* draftOver(overview.live)];
+        return { ...overview, live: planFrom(live, date), draft: planFrom(draft, date) };
       }).pipe(readAtOnce);
 
       const snapshot = Effect.gen(function* () {
-        const { minute, today, next, live, draft, muted, volume } = yield* readSaved;
+        const { minute, today, next, live, draft, muted, volume, ended } = yield* readSaved;
+        const date = dateOf(minute);
         const withSound = <A>(bell: A, sound: Sound) =>
           sound === live.usualSound ? bell : { ...bell, otherSound: sound };
         const bells = [
@@ -134,6 +172,17 @@ export class Screen extends Context.Service<
             added: describeSounds({ live, draft }, yield* folder.sounds),
             heard: yield* engine.heard,
           },
+          calendar: {
+            live: live.calendar,
+            draft: draft.calendar,
+            today: kindOfDay(live, date),
+            tomorrow: kindOfDay(live, addDays(date, 1)),
+            ifPublished: changeToday(live, draft, {
+              minute,
+              over: new Set(today.rings.map((ring) => ring.minute)),
+            }),
+            ended: ended && toRowName(ended),
+          },
         };
       });
 
@@ -141,19 +190,47 @@ export class Screen extends Context.Service<
         schedules.saveWeekPlan(DRAFT, live),
       ).pipe(sql.withTransaction);
 
-      /** Changes one part of the draft and keeps the other. */
-      const editDraft = Effect.fnUntraced(function* (change: Partial<WeekPlan>) {
+      /** Changes one part of the draft and keeps the others. */
+      const editDraft = Effect.fnUntraced(function* (
+        change: (draft: WeekPlan, today: LocalDate) => WeekPlan,
+      ) {
+        const today = dateOf(yield* clock.minute);
         const draft = yield* draftOver(yield* record.live);
-        yield* schedules.saveWeekPlan(DRAFT, { ...draft, ...change });
+        yield* schedules.saveWeekPlan(DRAFT, change(draft, today));
       }, sql.withTransaction);
+
+      /** An old start would hide the new week behind the week that it brought. */
+      const saveWeek = (week: WeekPlan["week"]) =>
+        editDraft((draft, today) => {
+          const { later } = planFrom(draft, today).calendar;
+          return { ...draft, week, calendar: { ...draft.calendar, later } };
+        });
+
+      const saveCalendar = Effect.fn("Screen.calendar.save")(function* (calendar: Calendar) {
+        const rows = calendar.rows.map((row) =>
+          row.bells === null || hasBells(row.bells) ? row : { ...row, bells: null },
+        );
+        const overlap = overlapOf(rows);
+        if (overlap !== null) return yield* new RowsOverlap({ rows: overlap });
+        return yield* editDraft((draft, today) => {
+          // The page never saw them, so it cannot send them back.
+          const over = draft.calendar.rows.filter(({ to }) => to < today);
+          return {
+            ...draft,
+            // The start that brought this week may be gone from the new calendar.
+            week: planFrom(draft, today).week,
+            calendar: withHistory({ ...calendar, rows }, { rows: over, later: null }, today),
+          };
+        });
+      }, Effect.mapError(explainDates));
 
       const run = Effect.fn("Screen.run")((command: Command) =>
         Command.match(command, {
-          SaveDraft: ({ week }) => editDraft({ week }),
+          SaveDraft: ({ week }) => saveWeek(week),
           DiscardDraft: () => discardDraft,
           Publish: () =>
             Effect.catchTags(record.publish(DRAFT), {
-              // Without a saved draft, the live week is what the screen shows as the draft.
+              // Without a saved draft, the live plan is what the screen shows as the draft.
               NoSuchElementError: () => Effect.void,
             }),
           RingNow: () => engine.ringNow,
@@ -164,8 +241,10 @@ export class Screen extends Context.Service<
       );
 
       const describeNow = Effect.gen(function* () {
+        const today = dateOf(yield* clock.minute);
         const live = yield* record.live;
-        const plans = { live, draft: yield* draftOver(live) };
+        const draft = yield* draftOver(live);
+        const plans = { live: planFrom(live, today), draft: planFrom(draft, today) };
         return describeSounds(plans, yield* folder.sounds);
       }).pipe(readAtOnce);
 
@@ -193,11 +272,20 @@ export class Screen extends Context.Service<
         snapshot,
         run,
         sounds: {
-          chooseUsual: (sound) => Effect.mapError(editDraft({ usualSound: sound }), explain),
+          chooseUsual: (sound) =>
+            Effect.mapError(
+              editDraft((draft) => ({ ...draft, usualSound: sound })),
+              explain,
+            ),
           add,
           remove,
           hear: (sound) => Effect.mapError(engine.hear(sound), explain),
           stopHearing: engine.stopHearing,
+        },
+        calendar: {
+          save: saveCalendar,
+          endRow: (id) => Effect.mapError(record.endRow(DRAFT, id), explainDates),
+          undoEnd: Effect.mapError(record.undoEnd(DRAFT), explainDates),
         },
       });
     }),

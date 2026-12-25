@@ -7,6 +7,7 @@
   "type": "module",
   "main": "dist-electron/main.cjs",
   "exports": {
+    "./bells/calendar": "./src/bells/calendar.ts",
     "./bells/localTime": "./src/bells/localTime.ts",
     "./bells/schedule": "./src/bells/schedule.ts",
     "./screen/bridge": "./src/screen/bridge.ts",

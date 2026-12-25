@@ -2,10 +2,10 @@
 import { contextBridge, ipcRenderer } from "electron";
 
 // Only the types, because importing Effect would load it into the window too.
-import type { SoundBridge, Update } from "./bridge.ts";
+import type { CalendarBridge, Update } from "./bridge.ts";
 
-const bridge: SoundBridge = {
-  run: (command) => ipcRenderer.invoke("command", command),
+const bridge: CalendarBridge = {
+  run: (command: unknown) => ipcRenderer.invoke("command", command),
   subscribe: (listener) => {
     // Each subscriber has its own channel, and Chromium closes the channel when the page goes away.
     const { port1, port2 } = new MessageChannel();

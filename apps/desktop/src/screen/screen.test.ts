@@ -8,7 +8,7 @@ import * as TestClock from "effect/testing/TestClock";
 
 import { LocalMinute } from "../bells/localTime.ts";
 import { RingRecord } from "../bells/ringRecord.ts";
-import { type Bell, everyDay } from "../bells/schedule.ts";
+import { type Bell, everyDay, NO_DATES } from "../bells/schedule.ts";
 import { Volume } from "../bells/soundPlayer.ts";
 import { bell, JAKARTA, makeComputer, MONDAY, publish, TUESDAY } from "../computer.testkit.ts";
 import { type Command, Snapshot } from "./contract.ts";
@@ -50,6 +50,14 @@ layer(NodeServices.layer)("Screen", (it) => {
           speaker: "present",
           health: { _tag: "Working" },
           sounds: { usual: { live: null, draft: null }, added: [], heard: null },
+          calendar: {
+            live: NO_DATES,
+            draft: NO_DATES,
+            today: { _tag: "Usual" },
+            tomorrow: { _tag: "Usual" },
+            ifPublished: { day: { _tag: "Usual" }, lost: [], gained: [], otherSound: [] },
+            ended: null,
+          },
         });
         yield* run({ _tag: "Publish" });
         yield* run({ _tag: "DiscardDraft" });
