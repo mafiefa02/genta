@@ -29,5 +29,5 @@ Preconditions: the window is open. `checkBridge` and `checkUpdatesStop` in `smok
 ## Gotchas
 
 - `CountSnapshots` counts the snapshots of `windowLink.ts`, the only caller of `Screen.snapshot`. A new caller needs the same counter.
-- The first subscriber makes Genta look for the speaker. The look starts Chromium's audio services, which stay until Genta quits. The screen subscribes as it opens, so every row of the memory table except "Started at login" includes them.
+- The first subscriber makes Genta look for the speaker. The look starts Chromium's audio services, which stay until Genta quits. The screen subscribes as it opens, so the rows of the memory table include them. Only "Started at login" on Windows does not. On macOS a bell is due then, and it starts them too.
 - No check sends a message from another page or an inner frame. The window blocks other pages, and an inner frame gets no preload.
