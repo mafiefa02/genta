@@ -91,16 +91,36 @@ const row = AppDef.fragment(
 
 const UNTOUCHED: Status = { tone: "past", words: null };
 
-/** The bells that `today` leaves out, because the user added them after their minute. */
-const neverDue = ({ live, minute, today }: Snapshot) => {
-  const known = [...today];
-  return live[weekday(minute)].filter((bell) => {
-    const index = known.findIndex(({ time, name }) => time === bell.time && name === bell.name);
-    if (index === -1) return true;
-    // Two bells of a minute can be equal, so one that has its bell leaves the list.
-    known.splice(index, 1);
-    return false;
+type SameBell = (one: Pick<BellOfToday, "time" | "name">, other: typeof one) => boolean;
+
+const sameMinute: SameBell = (one, other) => one.time === other.time;
+
+/** The bells without a partner in `others`. Bells can be equal, so each partner serves only one. */
+const without = <B extends Pick<BellOfToday, "time" | "name">>(
+  bells: ReadonlyArray<B>,
+  others: ReadonlyArray<BellOfToday>,
+  isSame: SameBell,
+) => {
+  const known = [...others];
+  const rest = bells.filter((bell) => {
+    const index = known.findIndex((each) => isSame(bell, each));
+    if (index !== -1) known.splice(index, 1);
+    return index === -1;
   });
+  return { rest, known };
+};
+
+/**
+ * The bells that `today` leaves out, because the user added them after their minute. A bell that was
+ * renamed after it rang is no such bell: its minute already shows what rang, under its old name.
+ */
+const neverDue = ({ live, minute, today }: Snapshot) => {
+  const { rest, known } = without(
+    live[weekday(minute)],
+    today,
+    (one, other) => sameMinute(one, other) && one.name === other.name,
+  );
+  return without(rest, known, sameMinute).rest;
 };
 
 const todayRows = AppDef.fragment((h, snapshot: Snapshot) => {

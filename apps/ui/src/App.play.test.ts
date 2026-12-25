@@ -138,6 +138,31 @@ layer(Host, { buildPerTest: true })("App", (it) => {
       }),
     );
 
+    it.effect("shows a bell that was renamed after it rang once, under the name that rang", () =>
+      Effect.gen(function* () {
+        const [first, ...rest] = WEEK.tuesday;
+        assert.isDefined(first);
+        const live = { ...WEEK, tuesday: [{ ...first, name: "Apel" }, ...rest] };
+        const play = yield* open(makeFakeGenta(show({ live, today: happened({}) })));
+        yield* play.expect(row("07.15")).toHaveCount(1);
+        yield* play.expect(row("07.15")).toHaveText(/^07.15Persiapan/);
+        yield* play.expect(HtmlLocator.role("img", { name: "Berbunyi" })).toHaveCount(4);
+      }),
+    );
+
+    it.effect("still shows a bell that was added beside one that rang in its minute", () =>
+      Effect.gen(function* () {
+        const [first, ...rest] = WEEK.tuesday;
+        assert.isDefined(first);
+        // The new one comes first in the list, and must not take the place of the one that rang.
+        const live = { ...WEEK, tuesday: [{ ...first, name: "Apel" }, first, ...rest] };
+        const play = yield* open(makeFakeGenta(show({ live, today: happened({}) })));
+        yield* play.expect(row("07.15")).toHaveCount(2);
+        yield* play.expect(Locator.text("Persiapan")).toHaveCount(1);
+        yield* play.expect(Locator.text("Apel")).toHaveCount(1);
+      }),
+    );
+
     it.effect("shows every status in words", () =>
       Effect.gen(function* () {
         const play = yield* open(STATES.statuses());
