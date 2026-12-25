@@ -25,7 +25,7 @@ cd apps/desktop
 node scripts/smoke.ts
 ```
 
-The run takes about nine minutes, because it waits for real bells in real minutes. Start it in the background. Run one instance at a time: a Mac with 8 GB of memory has no room for two.
+The run takes about nine minutes, because it waits for real bells in real minutes. Start it in the background. Run one instance at a time: a Mac with 8 GB of memory has no room for two. Leave its window alone during the run, because a real click can stop a bell or mute the day.
 
 The harness makes a new profile in the temporary folder through `GENTA_USER_DATA_DIR`, so it never opens the user's own Genta data. On macOS it always passes `--mute-audio`. **Never start Genta with bells in another way on a Mac, because the user can hear it.**
 

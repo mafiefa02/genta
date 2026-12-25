@@ -43,10 +43,18 @@ export const expectRing = async (app: App, { minute, status, problem }: Expected
   }
 };
 
-export const ringBecomes = (app: App, minute: LocalMinute, status: string) =>
-  waitFor(`the ${minute} bell to be ${status}`, async () =>
-    (await ringsOf(app, minute))[0]?.status === status ? true : undefined,
-  );
+export const ringBecomes = async (app: App, minute: LocalMinute, status: string) => {
+  let seen = "no ring";
+  try {
+    await waitFor(`the ${minute} bell to be ${status}`, async () => {
+      const [ring] = await ringsOf(app, minute);
+      if (ring !== undefined) seen = `${ring.status} (${ring.problem})`;
+      return ring?.status === status ? true : undefined;
+    });
+  } catch (cause) {
+    throw new Error(`The ${minute} bell did not become ${status}. Last seen: ${seen}.`, { cause });
+  }
+};
 
 const publishBells = async (app: App) => {
   const left = MINUTE_MS - (Date.now() % MINUTE_MS);
