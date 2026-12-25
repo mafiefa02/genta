@@ -36,12 +36,12 @@ const Place = UiSchema.TaggedEnum({
 });
 
 /** What the draft holds, and the bells that it has no place for. */
-const Work = Schema.Struct({
+export const Work = Schema.Struct({
   week: Week,
   listing: Dates.Listing,
   undated: Schema.NullOr(UndatedBells),
 });
-type Work = typeof Work.Type;
+export type Work = typeof Work.Type;
 
 /** A list of bells in the editor, and the week that it belongs to. */
 export const Placed = Schema.Struct({
@@ -56,12 +56,8 @@ export const Placed = Schema.Struct({
   /** The usual week and the calendar around the list. */
   week: Week,
   listing: Dates.Listing,
-  /** What the draft held when the editor opened. */
-  saved: Schema.Struct({
-    week: Week,
-    listing: Dates.Listing,
-    undated: Schema.NullOr(UndatedBells),
-  }),
+  /** What `Batal` leaves. It takes back what this view changed, or went on with, and nothing else. */
+  kept: Work,
 });
 export type Placed = typeof Placed.Type;
 
@@ -96,11 +92,12 @@ const resumeLater = (live: WeekPlan, { from, week }: NonNullable<Dates.Listing["
 
 export const begin = ({ initial, snapshot, listing, undated }: Beginning): Placed => {
   const { live, draft, calendar } = snapshot;
+  const kept = { week: draft, listing, undated: null };
   const shared = {
     isCopy: false,
     isTaken: false,
     listing,
-    saved: { week: draft, listing, undated },
+    kept,
   };
   const usual = (day: Weekday): Placed => ({
     ...shared,
@@ -129,7 +126,7 @@ export const begin = ({ initial, snapshot, listing, undated }: Beginning): Place
     };
   };
   const today = weekdayOf(dateOf(snapshot.minute));
-  return EditorStart.match(initial, {
+  const placed = EditorStart.match(initial, {
     Usual: ({ day }) => usual(day),
     Later: ({ day }) => {
       const { later } = listing;
@@ -180,6 +177,10 @@ export const begin = ({ initial, snapshot, listing, undated }: Beginning): Place
       };
     },
   });
+  // Here the week and the calendar around the list are those without the change that waited.
+  return initial._tag === "Resume"
+    ? { ...placed, kept: { ...kept, week: placed.week, listing: placed.listing } }
+    : placed;
 };
 
 /** Whether the bells are still only an offer, so that a look at a day off never makes it ring. */

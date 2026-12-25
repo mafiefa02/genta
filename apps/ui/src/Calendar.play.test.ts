@@ -528,14 +528,65 @@ layer(Host, { buildPerTest: true })("Calendar", (it) => {
       }),
     );
 
-    it.effect("drops everything with one button, also a week and a sound that wait", () =>
+    it.effect("drops only the dates, and leaves a week and a sound waiting", () =>
       Effect.gen(function* () {
         const play = yield* openCalendar(STATES.allWaiting());
         yield* play.expect(says(/^Belum berlaku: bel Selasa–Rabu, kalender, suara\./)).toExist();
         yield* play.click(button("Batal"));
+        yield* play.expect(says("Perubahan kalender dibatalkan.")).toExist();
+        yield* play.expect(field("Tanggal Cuti bersama")).toBeAbsent();
+        assert.deepStrictEqual(play.sent(), ["SaveCalendar"]);
+        yield* play.click(button("Tutup"));
+        yield* play.expect(says(/^Belum berlaku: bel Selasa–Rabu, suara\./)).toExist();
+        // The bar of the day view is the one place that drops all of it.
+        yield* play.click(button("Buang"));
         yield* play.expect(button("Ubah")).toExist();
         yield* play.expect(button("Buang")).toBeAbsent();
-        assert.deepStrictEqual(play.sent(), ["DiscardDraft"]);
+        assert.deepStrictEqual(play.sent(), ["SaveCalendar", "DiscardDraft"]);
+      }),
+    );
+
+    it.effect("brings a year of typed dates back after a slip, also what is no date yet", () =>
+      Effect.gen(function* () {
+        const play = yield* openCalendar(STATES.ahead());
+        yield* play.click(button("Hapus Cuti bersama"));
+        yield* play.click(button("Tambah tanggal"));
+        yield* typeRow(play, "17/8", "Hari Kemerdekaan");
+        yield* play.press("Enter");
+        yield* play.type(newDate, "31/2");
+        yield* play.click(button("Batal"));
+        yield* play.expect(field("Tanggal Hari Kemerdekaan")).toBeAbsent();
+        yield* play.expect(field("Tanggal Cuti bersama")).toExist();
+        yield* play.expect(alert).toBeAbsent();
+        yield* play.click(button("Urungkan"));
+        yield* play.expect(field("Tanggal Hari Kemerdekaan")).toHaveValue("Sel, 17 Agu");
+        yield* play.expect(field("Tanggal Cuti bersama")).toBeAbsent();
+        yield* play.expect(newDate).toHaveValue("31/2");
+        assert.include(saved(play) ?? [], "2027-08-17 2027-08-17 Hari Kemerdekaan");
+      }),
+    );
+
+    it.effect("takes the way back away once the list changes again", () =>
+      Effect.gen(function* () {
+        const play = yield* openCalendar(STATES.calendarWaiting());
+        yield* play.click(button("Batal"));
+        yield* play.expect(button("Urungkan")).toExist();
+        yield* play.click(button("Tambah tanggal"));
+        yield* typeRow(play, "1/3", "Rapat");
+        yield* play.press("Enter");
+        yield* play.expect(button("Urungkan")).toBeAbsent();
+      }),
+    );
+
+    it.effect("keeps the dates on the screen when Genta did not drop them", () =>
+      Effect.gen(function* () {
+        const refusal = { SaveCalendar: "not-saved" } as const;
+        const play = yield* openCalendar(
+          makeFakeGenta(show(planned({}, { rows: [LEAVE] })), { refusal }),
+        );
+        yield* play.click(button("Batal"));
+        yield* play.expect(alert).toHaveText(/^Kalender belum tersimpan/);
+        yield* play.expect(field("Tanggal Cuti bersama")).toExist();
       }),
     );
 
@@ -805,6 +856,9 @@ layer(Host, { buildPerTest: true })("Calendar", (it) => {
         yield* play.expect(button("Tanpa bel: Jam Ramadan")).toExist();
         assert.isNull(calendarsOf(play).at(-1)?.rows[0]?.bells);
         assert.notInclude(play.sent(), "DiscardDraft");
+        yield* play.click(button("Urungkan"));
+        yield* play.expect(button("Bel khusus: Jam Ramadan")).toExist();
+        assert.strictEqual(calendarsOf(play).at(-1)?.rows[0]?.bells?.wednesday[1]?.time, "08:00");
       }),
     );
 
@@ -1119,7 +1173,9 @@ layer(Host, { buildPerTest: true })("Calendar", (it) => {
         yield* play.expect(alert).toHaveText("Tanggal “31/2” tidak ada.");
         yield* play.expect(field("Tanggal Cuti bersama")).toHaveValue("31/2");
         yield* play.click(button("Batal"));
+        yield* play.click(button("Tutup"));
         yield* play.expect(button("Lanjutkan")).toBeAbsent();
+        yield* play.expect(button("Buang")).toBeAbsent();
       }),
     );
 

@@ -968,8 +968,21 @@ layer(Host, { buildPerTest: true })("App", (it) => {
         const play = yield* edit();
         yield* play.fill("Nama bel 16.30", "Pulang");
         yield* play.click(button("Batal"));
-        assert.deepStrictEqual(play.sent(), ["SaveDraft", "DiscardDraft"]);
+        assert.deepStrictEqual(play.sent(), ["SaveDraft", "SaveDraft"]);
+        assert.strictEqual(play.drafts("tuesday").at(-1)?.at(-1), "16:30 Selesai");
         yield* play.expect(row("16.30")).toHaveText(/^16.30Selesai/);
+        yield* play.expect(button("Buang")).toBeAbsent();
+      }),
+    );
+
+    it.effect("drops only the bells, and leaves a sound and the calendar waiting", () =>
+      Effect.gen(function* () {
+        const play = yield* open(STATES.allWaiting());
+        yield* play.click(button("Lanjutkan"));
+        yield* play.click(button("Batal"));
+        yield* play.expect(Locator.text(/^Belum berlaku: kalender, suara\./)).toExist();
+        yield* play.expect(row("16.30")).toExist();
+        assert.notInclude(play.sent(), "DiscardDraft");
       }),
     );
 

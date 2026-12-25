@@ -152,16 +152,21 @@ export const App = AppDef.make({
       }).run(ReadLeftovers.make(), focusDay);
     },
     AppliedEditor: ($, { days }) => {
-      const { snapshot, picked } = $.model;
+      const { snapshot, picked, leftovers } = $.model;
       const shown = snapshot && shownDay(snapshot, picked);
       const isShown = shown !== null && days.includes(shown);
       return $.evolve({
         task: null,
-        leftovers: NO_LEFTOVERS,
+        // The page has forgotten them by now, and the news of it takes a moment.
+        leftovers: { ...leftovers, bells: null },
         picked: isShown ? picked : (days[0] ?? picked),
-      }).run(focusDay);
+      }).run(ReadLeftovers.make(), focusDay);
     },
-    DroppedEditor: ($) => $.evolve({ task: null, leftovers: NO_LEFTOVERS }).run(focusDay),
+    DroppedEditor: ($) =>
+      $.evolve({ task: null, leftovers: (last) => ({ ...last, bells: null }) }).run(
+        ReadLeftovers.make(),
+        focusDay,
+      ),
     LeftEditor: ($) => $.evolve({ task: null }).run(ReadLeftovers.make(), focusDay),
     ClosedCalendar: ($) => $.evolve({ task: null }).run(ReadLeftovers.make(), focusDay),
   },
@@ -194,7 +199,12 @@ export const App = AppDef.make({
         Calendar: ({ startsWithLater }) =>
           CalendarPanel(h, {
             key: "calendar",
-            props: { snapshot, initialUnfinished: leftovers.dates, startsWithLater },
+            props: {
+              snapshot,
+              initialUnfinished: leftovers.dates,
+              initialUndated: leftovers.bells,
+              startsWithLater,
+            },
             onEmit: { Closed: () => AppMessage.ClosedCalendar() },
           }),
       });

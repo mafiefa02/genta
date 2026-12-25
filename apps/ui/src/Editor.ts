@@ -8,7 +8,7 @@ import * as Html from "effect/ui/html/Html";
 import * as HtmlCommand from "effect/ui/html/HtmlCommand";
 import * as HtmlSubscription from "effect/ui/html/HtmlSubscription";
 
-import { Ask, Failure, FORGET_LEFTOVERS, type Requests } from "./ask.ts";
+import { Ask, Failure, type Requests } from "./ask.ts";
 import { aboutClash, aboutFailure, aboutNoDates } from "./complaints.ts";
 import * as Dates from "./dates.ts";
 import * as Editing from "./editing.ts";
@@ -32,6 +32,7 @@ import {
   isOffer,
   Placed,
   save,
+  Work,
   waitingBeside,
   workOf,
 } from "./placed.ts";
@@ -91,7 +92,8 @@ type EditorMessage = typeof EditorMessage.Type;
 
 const EditorEvents = UiSchema.TaggedEnum({
   Applied: { days: Schema.Array(Weekday) },
-  Dropped: {},
+  /** What the user dropped, or `null` when there was no change. */
+  Dropped: { work: Schema.NullOr(Work) },
   /** The user went back, and the change waits in the draft. */
   Left: { listing: Dates.Listing },
 });
@@ -122,7 +124,7 @@ const EditorDef = Html.component({
     /** The list without a day that the user left behind. */
     initialUndated: Schema.NullOr(UndatedBells),
     initialListing: Dates.Listing,
-    /** Whether the calendar shows the editor. `Batal` then goes back there, and drops only the list. */
+    /** Whether the calendar shows the editor, and gets the user back. */
     isInCalendar: Schema.Boolean,
   }),
   model: EditorModel,
@@ -214,11 +216,19 @@ const closeOnceShown = EditorDef.update(($) => {
   const { ending } = $.model;
   if (ending === null) return $.model;
   if (ending._tag === "Left") return $.emit(EditorEvents.Left(workOf($.model)));
-  // The calendar has its own list, so it does not wait for the news.
-  if (ending._tag === "Dropped" && isInCalendar) return $.emit(EditorEvents.Dropped());
+  if (ending._tag === "Dropped") {
+    const { kept } = $.model;
+    const work = workOf($.model);
+    const isShown =
+      Editing.sameWeek(snapshot.draft, kept.week) &&
+      Dates.sameCalendar(snapshot.calendar.draft, Dates.split(kept.listing).calendar);
+    // The calendar has its own list, so it does not wait for the news.
+    return isInCalendar || isShown
+      ? $.emit(EditorEvents.Dropped({ work: save(work, kept).length === 0 ? null : work }))
+      : $.model;
+  }
   const live = liveOf(snapshot);
   if (isWaiting(waitingIn(live, draftOf(snapshot)))) return $.model;
-  if (ending._tag === "Dropped") return $.emit(EditorEvents.Dropped());
   return ending.wasWaiting || !samePlan(ending.before, live)
     ? $.emit(EditorEvents.Applied({ days: ending.days }))
     : $.model;
@@ -341,11 +351,7 @@ const update = EditorDef.update({
     return $.set({ ...next, failure: null }).run(ask(save(held, workOf(next)), Ending.Left()));
   },
   ClickedCancel: ($) => {
-    const { isInCalendar } = $.props;
-    // The rows of the calendar are finished without this list, so they stay in the draft.
-    const requests: Requests = isInCalendar
-      ? save(workOf($.model), $.model.saved)
-      : [{ _tag: "DiscardDraft" }, FORGET_LEFTOVERS];
+    const requests = save(workOf($.model), $.model.kept);
     return $.evolve({ failure: null }).run(ask(requests, Ending.Dropped()));
   },
   ClickedApply: ($) => {

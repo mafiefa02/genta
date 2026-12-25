@@ -7,7 +7,7 @@ import * as UiSchema from "effect/ui/UiSchema";
 import * as Html from "effect/ui/html/Html";
 import * as HtmlCommand from "effect/ui/html/HtmlCommand";
 
-import { Ask, Failure, FORGET_LEFTOVERS, type Requests } from "./ask.ts";
+import { Ask, Failure, type Requests } from "./ask.ts";
 import { BellList, BellRow, DayTabs, otherOf, PLACEHOLDER, SENTENCE } from "./bellList.ts";
 import { aboutClash, aboutFailure, aboutNoDates } from "./complaints.ts";
 import * as Dates from "./dates.ts";
@@ -23,7 +23,8 @@ import {
   RemoveButton,
   Title,
 } from "./parts.ts";
-import { EditorStart, save } from "./placed.ts";
+import { EditorStart, save, Work } from "./placed.ts";
+import { UndatedBells } from "./undated.ts";
 import {
   aboutDraft,
   aboutToday,
@@ -52,6 +53,8 @@ const Open = UiSchema.TaggedEnum({
 const Removed = UiSchema.TaggedEnum({
   Row: { row: Dates.DateRow, index: Schema.Int },
   Later: { later: Dates.Listing.fields.later },
+  /** What `Batal` took back, here or in the bells of a week. */
+  Dropped: { work: Work, words: Schema.String },
 });
 
 const CalendarMessage = UiSchema.TaggedEnum({
@@ -70,7 +73,7 @@ const CalendarMessage = UiSchema.TaggedEnum({
   ClickedEdit: {},
   ClickedBack: {},
   AppliedEditor: {},
-  DroppedEditor: {},
+  DroppedEditor: { work: Schema.NullOr(Work) },
   LeftEditor: { listing: Dates.Listing },
   ClickedClose: {},
   ClickedCancel: {},
@@ -78,7 +81,6 @@ const CalendarMessage = UiSchema.TaggedEnum({
   CompletedAsk: { failure: Schema.NullOr(Failure) },
   CompletedApply: { failure: Schema.NullOr(Failure) },
   CompletedCancel: { failure: Schema.NullOr(Failure) },
-  ChangedSnapshot: {},
 });
 
 const CalendarModel = Schema.Struct({
@@ -91,8 +93,7 @@ const CalendarModel = Schema.Struct({
   open: Schema.NullOr(Open),
   /** The list is live, and the user has not changed it since. */
   isApplied: Schema.Boolean,
-  /** Genta dropped the draft, and the next snapshot shows it. */
-  isDropped: Schema.Boolean,
+
   failure: Schema.NullOr(Failure),
 });
 type CalendarModel = typeof CalendarModel.Type;
@@ -105,6 +106,8 @@ const CalendarDef = Html.component({
     snapshot: Snapshot,
     /** The rows that the user left behind before they were finished. */
     initialUnfinished: Schema.Array(Dates.DateRow),
+    /** The bells without a weekday that the user left behind. Those of a row belong to the calendar. */
+    initialUndated: Schema.NullOr(UndatedBells),
     /** Whether it opens with the later week, and closes when the user goes back. */
     startsWithLater: Schema.Boolean,
   }),
@@ -201,7 +204,11 @@ const change = (next: CalendarModel) =>
   CalendarDef.update(($) => {
     const requests = saveListing($.model.listing, next.listing, $.props.snapshot);
     if (requests.length === 0) return $.set(next);
-    return $.set({ ...next, isApplied: false }).run(ask(requests, CalendarMessage.CompletedAsk));
+    // To bring back a whole list would now undo this change too.
+    const removed = next.removed?._tag === "Dropped" ? null : next.removed;
+    return $.set({ ...next, removed, isApplied: false }).run(
+      ask(requests, CalendarMessage.CompletedAsk),
+    );
   });
 
 /** Asks for the dates of the first row that has none, before anything leads away from the list. */
@@ -210,11 +217,9 @@ const askForDates = (id: CalendarRowId) =>
     $.evolve({ needsDates: id }).run(...enterField({ id, field: "dates" })),
   );
 
-const closeOnceShown = CalendarDef.update(($) => {
-  const { snapshot } = $.props;
-  const isShown = !isWaiting(waitingIn(liveOf(snapshot), draftOf(snapshot)));
-  return $.model.isDropped && isShown ? $.emit(CalendarEvents.Closed()) : $.model;
-});
+/** The bells of a row that have no weekday. They go away and come back with the calendar. */
+const undatedOf = ({ initialUndated }: typeof CalendarDef.props.Type) =>
+  initialUndated === null || initialUndated.rowId === null ? null : initialUndated;
 
 const addRow = CalendarDef.update(($) => {
   const { listing, id } = Dates.add($.model.listing, $.props.snapshot.minute);
@@ -325,10 +330,18 @@ const update = CalendarDef.update({
   ClickedRestore: ($) => {
     const { listing, removed } = $.model;
     if (removed === null) return $.model;
-    const restored = Removed.match(removed, {
-      Row: ({ row, index }) => ({ ...listing, rows: listing.rows.toSpliced(index, 0, row) }),
-      Later: ({ later }) => ({ ...listing, later }),
-    });
+    if (removed._tag === "Dropped") {
+      const { work } = removed;
+      const before = { week: $.props.snapshot.draft, listing, undated: null };
+      return $.evolve({ listing: work.listing, removed: null, isApplied: false }).run(
+        ask(save(before, work), CalendarMessage.CompletedAsk),
+        focus(Panel),
+      );
+    }
+    const restored =
+      removed._tag === "Row"
+        ? { ...listing, rows: listing.rows.toSpliced(removed.index, 0, removed.row) }
+        : { ...listing, later: removed.later };
     return $.combine(change({ ...$.model, listing: restored, removed: null }), (step) =>
       step.run(focus(removed._tag === "Row" ? BellsButton.at(removed.row.id) : AddDates)),
     );
@@ -392,12 +405,28 @@ const update = CalendarDef.update({
       failure: null,
     }).run(focus(row === null ? Panel : BellsButton.at(row)));
   },
-  DroppedEditor: ($) => $.evolve({ open: null, failure: null }).run(focus(Panel)),
+  DroppedEditor: ($, { work }) =>
+    $.evolve({
+      open: null,
+      failure: null,
+      removed: (last) =>
+        work === null ? last : Removed.Dropped({ work, words: "Perubahan bel dibatalkan." }),
+      isApplied: (last) => last && work === null,
+    }).run(focus(Panel)),
   ClickedClose: ($) => $.emit(CalendarEvents.Closed()),
-  ClickedCancel: ($) =>
-    $.evolve({ failure: null }).run(
-      ask([{ _tag: "DiscardDraft" }, FORGET_LEFTOVERS], CalendarMessage.CompletedCancel),
-    ),
+  ClickedCancel: ($) => {
+    const { live } = $.props.snapshot.calendar;
+    const forget = { _tag: "KeepLeftovers", dates: [] } as const;
+    return $.evolve({ failure: null }).run(
+      ask(
+        [
+          { _tag: "SaveCalendar", calendar: live },
+          undatedOf($.props) === null ? forget : { ...forget, bells: null },
+        ],
+        CalendarMessage.CompletedCancel,
+      ),
+    );
+  },
   ClickedApply: ($) => {
     const { row } = problemsOf($.model);
     if (row !== undefined) return $.combine(askForDates(row.id));
@@ -415,9 +444,19 @@ const update = CalendarDef.update({
     const listing = Dates.listingOf(Dates.split($.model.listing).calendar, []);
     return $.evolve({ failure, listing, removed: null, isApplied: true }).run(focus(CloseButton));
   },
-  CompletedCancel: ($, { failure }) =>
-    $.combine((step) => step.evolve({ failure, isDropped: failure === null }), closeOnceShown),
-  ChangedSnapshot: closeOnceShown,
+  CompletedCancel: ($, { failure }) => {
+    if (failure !== null) return $.evolve({ failure });
+    const { snapshot } = $.props;
+    const { listing } = commit($.model, dateOf(snapshot.minute));
+    const work = { week: snapshot.draft, listing, undated: undatedOf($.props) };
+    return $.evolve({
+      failure,
+      listing: Dates.listingOf(snapshot.calendar.live, []),
+      typing: null,
+      needsDates: null,
+      removed: Removed.Dropped({ work, words: "Perubahan kalender dibatalkan." }),
+    }).run(focus(Panel));
+  },
 });
 
 const dateRow = CalendarDef.fragment(
@@ -536,6 +575,9 @@ const footer = CalendarDef.fragment((h, model: CalendarModel, settled: CalendarM
     if (failure !== null) return { kind: "alert", words: aboutFailure(failure) };
     if (clash !== null) {
       return { kind: "alert", words: aboutClash([clash[0].name, clash[1].name]) };
+    }
+    if (settled.removed?._tag === "Dropped" && !isChanged) {
+      return { kind: "quiet", words: settled.removed.words, isNews: true };
     }
     if (isApplied) return { kind: "quiet", words: "Sudah berlaku.", isNews: true };
     if (isChanged) return { kind: "plain", words: aboutListing(listing, snapshot) };
@@ -681,7 +723,7 @@ export const CalendarPanel = CalendarDef.make({
           ? Open.Week({ of: WeekOf.Later(), day: weekdayOf(listing.later.from) })
           : null,
       isApplied: false,
-      isDropped: false,
+
       failure: null,
     };
     if (listing.rows.length > 0 || listing.later !== null) return $.set(model).run(focus(Panel));
@@ -691,7 +733,7 @@ export const CalendarPanel = CalendarDef.make({
     );
   },
   update,
-  onPropsChange: () => CalendarMessage.ChangedSnapshot(),
+
   view: (h, model) => {
     const { open, listing } = model;
     if (open?._tag === "Bells") {
@@ -706,7 +748,7 @@ export const CalendarPanel = CalendarDef.make({
         },
         onEmit: {
           Applied: () => CalendarMessage.AppliedEditor(),
-          Dropped: () => CalendarMessage.DroppedEditor(),
+          Dropped: ({ work }) => CalendarMessage.DroppedEditor({ work }),
           Left: ({ listing: next }) => CalendarMessage.LeftEditor({ listing: next }),
         },
       });
