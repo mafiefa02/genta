@@ -1,7 +1,7 @@
-import type * as Cause from "effect/Cause";
 import type * as Context from "effect/Context";
 import * as Effect from "effect/Effect";
 import * as FiberHandle from "effect/FiberHandle";
+import * as Metric from "effect/Metric";
 import * as Schema from "effect/Schema";
 import type * as Electron from "electron";
 
@@ -9,18 +9,17 @@ import { BellEngine } from "./bells/bellEngine.ts";
 import { LocalClock } from "./bells/localClock.ts";
 import { LocalDate, LocalMinute } from "./bells/localTime.ts";
 import { type RecordError, RingRecord } from "./bells/ringRecord.ts";
-import { DayPlan, Schedule } from "./bells/schedule.ts";
-import { Schedules } from "./bells/schedules.ts";
 import { Sound, SoundPlayer, Volume } from "./bells/soundPlayer.ts";
+import { snapshotsTaken } from "./screen/windowLink.ts";
 
 const Command = Schema.Union([
   Schema.TaggedStruct("Warm", {}),
   Schema.TaggedStruct("Ready", { sound: Sound }),
   Schema.TaggedStruct("Play", { sound: Sound, volume: Volume }),
   Schema.TaggedStruct("Stop", {}),
-  Schema.TaggedStruct("Publish", { plan: DayPlan, schedule: Schedule }),
   Schema.TaggedStruct("Clock", {}),
   Schema.TaggedStruct("Report", { date: LocalDate }),
+  Schema.TaggedStruct("CountSnapshots", {}),
   Schema.TaggedStruct("ReadTrayMenu", {}),
   Schema.TaggedStruct("ClickTrayMenu", { label: Schema.String }),
 ]);
@@ -45,6 +44,7 @@ export const SmokeReply = Schema.Union([
       }),
     ),
   }),
+  Schema.TaggedStruct("Snapshots", { taken: Schema.Finite }),
   Schema.TaggedStruct("TrayMenu", {
     items: Schema.Array(Schema.Struct({ label: Schema.String, checked: Schema.Boolean })),
   }),
@@ -54,7 +54,7 @@ const encodeReply = Schema.encodeSync(SmokeReply);
 
 const reply = (answer: SmokeReply) => Effect.sync(() => process.send?.(encodeReply(answer)));
 
-type EngineServices = BellEngine | LocalClock | RingRecord | Schedules;
+type EngineServices = BellEngine | LocalClock | RingRecord;
 
 type HookOptions<E> = {
   readonly engine: Effect.Effect<Context.Context<EngineServices>, E>;
@@ -73,21 +73,14 @@ export const answerSmokeChecks = Effect.fn("answerSmokeChecks")(function* <
   const run = yield* FiberHandle.makeRuntime<never>();
 
   const askEngine = Effect.fnUntraced(function* (
-    command: Extract<SmokeCommand, { readonly _tag: "Publish" | "Clock" | "Report" }>,
-  ): Effect.fn.Return<SmokeReply, RecordError | Cause.NoSuchElementError, EngineServices> {
+    command: Extract<SmokeCommand, { readonly _tag: "Clock" | "Report" }>,
+  ): Effect.fn.Return<SmokeReply, RecordError, EngineServices> {
     if (command._tag === "Clock") {
       return { _tag: "Clock", minute: yield* (yield* LocalClock).minute };
     }
     const record = yield* RingRecord;
-    if (command._tag === "Report") {
-      const health = yield* (yield* BellEngine).health;
-      return { _tag: "Report", health, ...(yield* record.day(command.date)) };
-    }
-    const schedules = yield* Schedules;
-    yield* schedules.saveDayPlan(command.plan);
-    yield* schedules.saveSchedule(command.schedule);
-    yield* record.publish(command.schedule.id);
-    return "Published";
+    const health = yield* (yield* BellEngine).health;
+    return { _tag: "Report", health, ...(yield* record.day(command.date)) };
   });
 
   const answer = Effect.fn("answerSmokeCheck")(function* (message: unknown) {
@@ -105,6 +98,10 @@ export const answerSmokeChecks = Effect.fn("answerSmokeChecks")(function* <
         yield* reply("Ready");
         yield* command._tag === "Ready" ? Effect.never : sound.play(command.volume);
         return "Rang";
+      }
+      case "CountSnapshots": {
+        const { count } = yield* Metric.value(snapshotsTaken);
+        return { _tag: "Snapshots" as const, taken: count };
       }
       case "ReadTrayMenu": {
         // Windows may refuse to open a menu that nobody clicked, so this tells the menu that it opens.

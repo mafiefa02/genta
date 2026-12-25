@@ -6,6 +6,7 @@ import * as NodeFS from "node:fs";
 import * as NodePath from "node:path";
 
 import {
+  type App,
   closeWindow,
   endEverything,
   exitOf,
@@ -24,6 +25,7 @@ import {
   waitFor,
 } from "./smokeApp.ts";
 import { checkBells, checkTimeZone } from "./smokeBells.ts";
+import { checkBridge, checkUpdatesStop } from "./smokeBridge.ts";
 import {
   checkDisabledEntry,
   checkEntryStaysAway,
@@ -57,6 +59,13 @@ $own = New-Object System.Windows.Automation.PropertyCondition([System.Windows.Au
 [System.Windows.Automation.AutomationElement]::RootElement.FindAll('Children', $own) |
   ForEach-Object { $_.FindAll('Subtree', [System.Windows.Automation.Condition]::TrueCondition) } |
   ForEach-Object { $_.Current.Name }`);
+
+const launchAgain = async (running: App) => {
+  const second = launch([]);
+  second.stderr.pipe(process.stderr);
+  await exitOf(second, "The second launch");
+  return visiblePage(running);
+};
 
 const checkBrokenDatabase = async () => {
   const database = NodePath.join(userDataDir, "genta.db");
@@ -93,11 +102,17 @@ try {
 
   const sounds = await checkSounds(first, meter);
 
-  const second = launch([]);
-  second.stderr.pipe(process.stderr);
-  await exitOf(second, "The second launch");
-  await visiblePage(first);
+  const connected = await launchAgain(first);
   console.log("ok: a second launch exits and brings the window back");
+
+  await checkBridge(first);
+  const showing = await measure("Window open, with updates", first.pid);
+  await closeWindow(first, connected.id);
+  await rendererEnds(first.pid, "the renderer to end");
+  await checkUpdatesStop(first);
+  const shown = await measure("In the tray, after updates", first.pid);
+  // The window that publishes the bells is a new one, so this also checks a second connection.
+  await launchAgain(first);
 
   const { app: last, checkRecord } = await checkBells({
     app: first,
@@ -121,7 +136,7 @@ try {
   await quitFromTray(atLogin);
 
   if (isWindows) await checkBrokenDatabase();
-  report([open, tray, ...sounds, quiet]);
+  report([open, tray, ...sounds, showing, shown, quiet]);
 } finally {
   meter?.stop();
   await endEverything();

@@ -1,14 +1,8 @@
 import * as DateTime from "effect/DateTime";
 import * as NodeTimersPromises from "node:timers/promises";
 
-import {
-  addMinutes,
-  dateOf,
-  type LocalMinute,
-  LocalTime,
-  minuteOf,
-} from "../src/bells/localTime.ts";
-import { DayPlanId, everyDay, ScheduleId } from "../src/bells/schedule.ts";
+import { addMinutes, dateOf, type LocalMinute, minuteOf, timeOf } from "../src/bells/localTime.ts";
+import { everyDay } from "../src/bells/schedule.ts";
 import {
   type App,
   hasNoWindow,
@@ -19,6 +13,7 @@ import {
   startApp,
   waitFor,
 } from "./smokeApp.ts";
+import { commandFromPage, lastUpdate, subscribePage } from "./smokeBridge.ts";
 import { SPEAKER_LAG_MS, turnSpeakers } from "./smokeSounds.ts";
 import type { SpeakerMeter } from "./windowsSpeaker.ts";
 
@@ -64,21 +59,13 @@ const publishBells = async (app: App) => {
     { minute: addMinutes(now, 3), start: firstStart + 2 * MINUTE_MS },
   ] as const;
 
-  const plan = DayPlanId.make("smoke");
-  app.send({
-    _tag: "Publish",
-    plan: {
-      id: plan,
-      name: "Hari uji",
-      bells: bells.map(({ minute }) => ({
-        time: LocalTime.make(minute.slice(11)),
-        name: `Bel ${minute}`,
-        sound: null,
-      })),
-    },
-    schedule: { id: ScheduleId.make("smoke"), name: "Jadwal uji", ...everyDay(() => plan) },
-  });
-  await app.replyIs("Published");
+  const today = bells.map(({ minute }) => ({
+    time: timeOf(minute),
+    name: `Bel ${minute}`,
+    sound: null,
+  }));
+  await commandFromPage(app, { _tag: "SaveDraft", week: everyDay(() => today) });
+  await commandFromPage(app, { _tag: "Publish" });
   return bells;
 };
 
@@ -89,7 +76,10 @@ type Options = {
   readonly onRestart: (app: App) => Promise<void>;
 };
 
-/** Ends with another run of Genta than it began with, because it restarts Genta during bells. */
+/**
+ * Publishes through the open window of the app. Ends with another run of Genta than it began with,
+ * because it restarts Genta during bells.
+ */
 export const checkBells = async (options: Options) => {
   const { meter } = options;
   let { app } = options;
@@ -97,6 +87,7 @@ export const checkBells = async (options: Options) => {
   await NodeTimersPromises.setTimeout(SPEAKER_LAG_MS);
   const published = Date.now();
   const [rang, cut, missed] = await publishBells(app);
+  await subscribePage(app);
 
   const restart = async (minute: LocalMinute, args: ReadonlyArray<string>) => {
     await quitFromTray(app);
@@ -121,7 +112,14 @@ export const checkBells = async (options: Options) => {
   }
   const delay = heard === undefined ? "" : ` (first sound ${heard - rang.start} ms into it)`;
   await expectRing(app, { minute: rang.minute, status: "rang", problem: null });
-  console.log(`ok: a published bell rings in its minute${delay}`);
+  console.log(`ok: a bell that the window publishes rings in its minute${delay}`);
+  await waitFor("the window to hear that the bell rang", async () => {
+    const update = await lastUpdate(app);
+    if (update?._tag !== "Snapshot") return undefined;
+    const shown = update.snapshot.today.find(({ time }) => time === timeOf(rang.minute));
+    return shown?.status === "rang" ? true : undefined;
+  });
+  console.log("ok: the window hears that the bell rang");
 
   const afterRang = await restart(rang.minute, []);
   await options.onRestart(app);

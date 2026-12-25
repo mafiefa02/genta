@@ -1,11 +1,14 @@
 ---
 name: verify-genta
-description: Drive the real Genta app (Electron, tray, hidden sound window, SQLite record) and prove that bells ring once, that silence is recorded, and that Genta starts with Windows. Use after any change to apps/desktop/src (the bell engine, the sound player, the tray, the login entry, or main.ts), to the smoke scripts, or to the installer, and before you call such a change done.
+description: Drive the real Genta app (Electron, tray, hidden sound window, SQLite record) and prove that bells ring once, that silence is recorded, that the window gets its updates, and that Genta starts with Windows. Use after any change to apps/desktop/src (the bell engine, the sound player, the window bridge, the tray, the login entry, or main.ts), to the smoke scripts, or to the installer, and before you call such a change done.
 ---
 
 # Verify Genta
 
-Genta is one Electron app that lives in the tray. The screens cannot edit bells yet, so the harness publishes them through a test hook, `apps/desktop/src/smokeHook.ts`. The hook listens only when the program that started Genta opened a Node message channel. Windows never does that.
+Genta is one Electron app that lives in the tray. The harness reaches it in two ways:
+
+- **Through the page.** `askPage` in `smokeApp.ts` runs a script in the open window through DevTools. The script uses `window.genta`, as the screen does. The harness publishes its bells this way.
+- **Through a test hook**, `apps/desktop/src/smokeHook.ts`. It plays sounds, reads the record and the tray menu, and counts the snapshots that Genta took. The hook listens only when the program that started Genta opened a Node message channel. Windows never does that.
 
 `apps/desktop/scripts/smoke.ts` is the harness. It starts the app, drives it, reads the record from the running engine, and exits with an error at the first check that fails.
 
@@ -21,7 +24,7 @@ cd apps/desktop
 node scripts/smoke.ts
 ```
 
-The run takes about four minutes, because it waits for real bells in real minutes. Start it in the background. Run one instance at a time: a Mac with 8 GB of memory has no room for two.
+The run takes about five minutes, because it waits for real bells in real minutes. Start it in the background. Run one instance at a time: a Mac with 8 GB of memory has no room for two.
 
 The harness makes a new profile in the temporary folder through `GENTA_USER_DATA_DIR`, so it never opens the user's own Genta data. On macOS it always passes `--mute-audio`. **Never start Genta with bells in another way on a Mac, because the user can hear it.**
 
@@ -47,6 +50,7 @@ Before you blame the app, check these:
 | ------------------------------------------------------------- | -------------- | -------------------------------------------- |
 | The window, the tray, and a second launch                     | macOS, Windows | [start-and-tray](features/start-and-tray.md) |
 | The sound player                                              | macOS, Windows | [ring-bells](features/ring-bells.md)         |
+| `window.genta`, its updates, and the stop after a close       | macOS, Windows | [window-bridge](features/window-bridge.md)   |
 | A bell rings, a restart repeats nothing, a quit cuts a bell   | macOS, Windows | [ring-bells](features/ring-bells.md)         |
 | A bell without a speaker, and a change of the time zone       | Windows        | [ring-bells](features/ring-bells.md)         |
 | The login entry, the tray checkbox, and Task Manager's switch | Windows        | [start-and-tray](features/start-and-tray.md) |
@@ -56,6 +60,7 @@ What to run after a change:
 
 - **The engine, the database, or the clock** (`src/bells`): run the tests in `src/bells`, then the harness on both systems. When the rules change, also read the `verify-bell-engine` skill if the repo has it. It checks the design, and this skill checks the app.
 - **The sound player** (`src/sound`): the harness on Windows. Only that run measures sound at the speaker.
+- **The window bridge** (`src/screen`, `mainWindow.ts`): run the tests in `src/screen`, then the harness on both systems. The tests cover what is sent and when. Only the harness covers the preload, the sender check, and the close of a real window.
 - **`main.ts`, the tray, the login entry, or the installer**: the harness on Windows.
 
 To look at one state yourself, write a script in the scratch folder and import the same harness:

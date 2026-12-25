@@ -235,13 +235,15 @@ const openPage = async (address: string) => {
   );
 };
 
+/** Runs a script in the page. The script gives a string, or a promise of one. */
 const evaluate = async (url: string, expression: string) => {
   const socket = new WebSocket(url);
   const signal = AbortSignal.timeout(5000);
   try {
     await NodeEvents.EventEmitter.once(socket, "open", { signal });
     const answer = NodeEvents.EventEmitter.once(socket, "message", { signal });
-    socket.send(JSON.stringify({ id: 1, method: "Runtime.evaluate", params: { expression } }));
+    const params = { expression, awaitPromise: true };
+    socket.send(JSON.stringify({ id: 1, method: "Runtime.evaluate", params }));
     const [event] = await answer;
     return decodeEvaluated(event.data).result.result.value;
   } finally {
@@ -259,6 +261,13 @@ export const visiblePage = ({ address }: App) =>
     );
     return text.startsWith("visible") && text.includes(PAGE_TEXT) ? page : undefined;
   });
+
+/** Runs a script in the page of the open window, as the page itself could. */
+export const askPage = async ({ address }: App, expression: string) => {
+  const page = await openPage(address);
+  if (page === undefined) throw new Error("Genta has no open window.");
+  return evaluate(page.webSocketDebuggerUrl, expression);
+};
 
 export const closeWindow = async ({ pid, address }: App, pageId: string) => {
   if (isWindows) {
@@ -345,6 +354,12 @@ export const startApp = async (args: ReadonlyArray<string>) => {
       const reply = await nextReply();
       if (typeof reply === "string" || reply._tag !== "Report") throw unexpected(reply);
       return reply;
+    },
+    snapshotsTaken: async () => {
+      send({ _tag: "CountSnapshots" });
+      const reply = await nextReply();
+      if (typeof reply === "string" || reply._tag !== "Snapshots") throw unexpected(reply);
+      return reply.taken;
     },
     trayCheckbox: async (label: string) => {
       send({ _tag: "ReadTrayMenu" });
