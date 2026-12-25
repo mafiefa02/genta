@@ -8,6 +8,7 @@ import * as NodeFS from "node:fs";
 
 const Settings = Schema.Struct({
   hardwareAcceleration: Schema.Boolean.pipe(Schema.withDecodingDefaultKey(Effect.succeed(true))),
+  startAtLogin: Schema.Boolean.pipe(Schema.withDecodingDefaultKey(Effect.succeed(true))),
 });
 type Settings = typeof Settings.Type;
 
@@ -28,8 +29,12 @@ export const readSettings = (file: string) =>
     Effect.map(Option.getOrElse(() => DEFAULTS)),
   );
 
-export const writeSettings = Effect.fn("writeSettings")((file: string, settings: Settings) =>
-  Effect.try({
+export const changeSettings = Effect.fn("changeSettings")(function* (
+  file: string,
+  change: Partial<Settings>,
+) {
+  const settings = { ...(yield* readSettings(file)), ...change };
+  yield* Effect.try({
     try: () => {
       // A power cut during a plain write would leave half a file.
       const draft = `${file}.tmp`;
@@ -37,5 +42,5 @@ export const writeSettings = Effect.fn("writeSettings")((file: string, settings:
       NodeFS.renameSync(draft, file);
     },
     catch: (cause) => new SettingsWriteError({ cause }),
-  }),
-);
+  });
+});

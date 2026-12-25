@@ -6,6 +6,12 @@
   "author": "Afief Abdurrahman",
   "type": "module",
   "main": "dist-electron/main.cjs",
+  "exports": {
+    "./bells/localTime": "./src/bells/localTime.ts",
+    "./bells/schedule": "./src/bells/schedule.ts",
+    "./screen/bridge": "./src/screen/bridge.ts",
+    "./screen/contract": "./src/screen/contract.ts"
+  },
   "scripts": {
     "build": "vp pack",
     "dev": "vp pack && node scripts/dev.ts",
@@ -14,6 +20,7 @@
   },
   "devDependencies": {
     "@effect/platform-node": "catalog:",
+    "@effect/sql-sqlite-node": "catalog:",
     "@effect/vitest": "catalog:",
     "@types/node": "catalog:",
     "effect": "catalog:",

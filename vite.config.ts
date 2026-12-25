@@ -31,7 +31,7 @@ const EFFECT_SERVICES_OVER_GLOBALS = {
 
 export default defineConfig({
   test: {
-    include: ["{apps/*/src,oxlint-plugin-genta/rules}/**/*.test.ts"],
+    include: ["{apps/*/{src,scripts},oxlint-plugin-genta/rules}/**/*.test.ts"],
     allowOnly: !process.env.CI,
   },
   staged: {

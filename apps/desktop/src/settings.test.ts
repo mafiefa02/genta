@@ -4,7 +4,7 @@ import * as Effect from "effect/Effect";
 import * as FileSystem from "effect/FileSystem";
 import * as Path from "effect/Path";
 
-import { readSettings, writeSettings } from "./settings.ts";
+import { readSettings, changeSettings } from "./settings.ts";
 
 const settingsFile = Effect.gen(function* () {
   const fs = yield* FileSystem.FileSystem;
@@ -22,8 +22,20 @@ layer(NodeServices.layer)("settings", (it) => {
   it.effect("remembers that it was turned off", () =>
     Effect.gen(function* () {
       const file = yield* settingsFile;
-      yield* writeSettings(file, { hardwareAcceleration: false });
+      yield* changeSettings(file, { hardwareAcceleration: false });
       assert.isFalse((yield* readSettings(file)).hardwareAcceleration);
+    }),
+  );
+
+  it.effect("keeps the other settings when one changes", () =>
+    Effect.gen(function* () {
+      const file = yield* settingsFile;
+      yield* changeSettings(file, { startAtLogin: false });
+      yield* changeSettings(file, { hardwareAcceleration: false });
+      assert.deepStrictEqual(yield* readSettings(file), {
+        hardwareAcceleration: false,
+        startAtLogin: false,
+      });
     }),
   );
 

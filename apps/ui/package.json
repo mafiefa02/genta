@@ -7,6 +7,9 @@
     "build": "vp build"
   },
   "dependencies": {
+    "@afiefabd/design": "0.3.1",
+    "@fontsource-variable/plus-jakarta-sans": "5.3.1",
+    "@genta/desktop": "workspace:*",
     "effect": "catalog:"
   },
   "devDependencies": {

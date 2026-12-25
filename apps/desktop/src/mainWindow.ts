@@ -6,6 +6,9 @@ import * as Electron from "electron";
 // oxlint-disable-next-line effecttsgo/node-builtin-import -- Electron takes plain Node paths.
 import * as NodePath from "node:path";
 
+import { PAGE_BACKGROUND } from "./pageBackground.ts";
+import { makeConnectWindow } from "./screen/connectWindow.ts";
+
 class PageLoadError extends Schema.TaggedError<PageLoadError>()("PageLoadError", {
   cause: Schema.Defect(),
 }) {}
@@ -14,8 +17,8 @@ const page = Electron.app.isPackaged
   ? NodePath.join(__dirname, "../ui/index.html")
   : NodePath.join(__dirname, "../../ui/dist/index.html");
 
-// Must equal the page background in apps/ui/src/index.css, or the window flashes as it opens.
-const background = () => (Electron.nativeTheme.shouldUseDarkColors ? "#171717" : "#ffffff");
+const background = () =>
+  PAGE_BACKGROUND[Electron.nativeTheme.shouldUseDarkColors ? "dark" : "light"];
 
 const createWindow = () => {
   const window = new Electron.BrowserWindow({
@@ -26,9 +29,17 @@ const createWindow = () => {
     minHeight: 560,
     show: false,
     backgroundColor: background(),
-    webPreferences: { sandbox: true, contextIsolation: true, nodeIntegration: false },
+    webPreferences: {
+      preload: NodePath.join(__dirname, "screen/preload.cjs"),
+      sandbox: true,
+      contextIsolation: true,
+      nodeIntegration: false,
+    },
   });
   window.once("ready-to-show", () => window.show());
+  const followTheme = () => window.setBackgroundColor(background());
+  Electron.nativeTheme.on("updated", followTheme);
+  window.once("closed", () => Electron.nativeTheme.off("updated", followTheme));
   // A normal close takes a moment, and an "open" in that moment would focus a dying window.
   // Destroying it leaves no moment between open and gone, and frees the renderer for certain.
   window.on("close", (event) => {
@@ -41,6 +52,7 @@ const createWindow = () => {
 };
 
 export const makeMainWindow = Effect.gen(function* () {
+  const connect = yield* makeConnectWindow;
   const devUrl = yield* Config.option(Config.String("GENTA_UI_DEV_URL"));
   let current: Electron.BrowserWindow | undefined;
   yield* Effect.addFinalizer(() => Effect.sync(() => current?.destroy()));
@@ -66,6 +78,7 @@ export const makeMainWindow = Effect.gen(function* () {
     }
     const window = createWindow();
     current = window;
+    connect(window);
     window.once("closed", () => {
       current = undefined;
     });
