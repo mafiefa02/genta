@@ -60,9 +60,9 @@ run_one() {
   fi
 
   if [[ -n "$expect" && "$got" == "$expect" ]]; then
-    printf 'ok    %-31s %-31s %8s states %3ss\n' "$name" "$got" "${states:-?}" "$took"
+    printf 'ok    %-35s %-31s %8s states %3ss\n' "$name" "$got" "${states:-?}" "$took"
   else
-    printf 'FAIL  %-31s expected "%s", got "%s"\n%s\n' "$name" "$expect" "$got" "$(tail -150 "$out")"
+    printf 'FAIL  %-35s expected "%s", got "%s"\n%s\n' "$name" "$expect" "$got" "$(tail -150 "$out")"
     return 1
   fi
 }

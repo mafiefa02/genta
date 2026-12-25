@@ -9,6 +9,10 @@
 (* for a date and a wall-clock time, so the same time on two days is two   *)
 (* minutes, and a week is a set of bells for each minute.                  *)
 (*                                                                         *)
+(* A plan is a usual week, the rows of the calendar, and a later start. It *)
+(* says which bells a minute has, by the date of the minute. A plan without*)
+(* rows and without a later start has the same week on every date.         *)
+(*                                                                         *)
 (* The computer has two clocks here. `clock` is what Windows shows, and    *)
 (* it is all that Genta can see. `real` is the true time. No action of     *)
 (* Genta reads it. Only the rules do.                                      *)
@@ -23,23 +27,25 @@
 (* `Bug` breaks the engine on purpose, to show that each rule can fail.    *)
 (* With "none", this is the engine as built.                               *)
 (***************************************************************************)
-EXTENDS Integers, FiniteSets
+EXTENDS Integers, FiniteSets, Sequences
 
 CONSTANTS
     Minutes,            \* how many minutes there are
     Bells,              \* bell numbers
-    Weeks,              \* the weeks that can go live
+    Plans,              \* the plans that can go live
     Start,              \* the minute of the first look
     Limit,              \* how far a catch-up reaches. It stands for HISTORY_DAYS, 31 days.
     MaxClockSets,       \* how often somebody sets the clock, to any minute
     MaxCrashes,         \* how often Genta dies and starts again
-    MaxPublishes,       \* how often a week goes live
+    MaxPublishes,       \* how often a plan goes live
+    MaxEnds,            \* how often a row ends early or comes back, both counted together
     HasRealTime,        \* TRUE: follow the true time, for the rules that need it
     OnlyFarBack,        \* TRUE: the clock is only ever set right, or back by more than Limit
     CountUnseenSetBack, \* TRUE: ask more of Genta than it can see. See Tick.
     LooksAtOnce,        \* TRUE: Genta looks after every move of the clock, so it never sleeps
-    HasDraft,           \* TRUE: a week is saved first, and publish copies what was saved
-    DayLength,          \* how many minutes a day has. 0: nobody mutes a day.
+    HasDraft,           \* TRUE: a plan is saved first, and publish copies what was saved
+    DayLength,          \* how many minutes a day has
+    HasMute,            \* TRUE: the user mutes and unmutes a day, as often as they like
     HasVolume,          \* TRUE: the user turns the volume to 0 and up again, as often as they like
     ByHand,             \* TRUE: the user rings by hand and presses Stop, as often as they like
     Bug                 \* "none", or the name of one deliberate bug
@@ -53,13 +59,16 @@ VARIABLES
     clock, real, speaker,
     \* On disk: the saved schedule, the `engine` row, and the `ring` table
     draft, live, position, returnTo, mutedOn,
+    ended,      \* the row that somebody ended early, as it was before, or NoRow
     audible,    \* TRUE while the volume is above 0. How loud a bell is does not matter here.
     ring,
     \* In memory: the minute whose bells have their turn since the last look, the bell that Genta is
     \* working on, and TRUE between the write of a mute and the cut of the bell that rings
     minute, ringer, cutting,
     \* Kept for the rules only. Genta never reads them.
-    published,  \* the last week that the user published
+    published,  \* minute -> the bells that the user made live
+    beforeEnd,  \* `published` as it was before the last row ended early
+    edited,     \* TRUE while the user has saved something that is not live
     asked,      \* the day that the user muted, until an unmute, a mute of another day, or a look at
                 \* an earlier date
     pressedOn,  \* the true days on which the user muted something
@@ -81,17 +90,18 @@ VARIABLES
     wrongBell,  \* TRUE once Genta claimed a bell that was not due
     early,      \* the rings that made their sound before their true minute
     \* Counts that keep the model finite
-    clockSets, crashes, publishes
+    clockSets, crashes, publishes, ends
 
-saved  == <<draft, live, position, returnTo, mutedOn, audible>>
+plans  == <<draft, live, ended>>
+saved  == <<plans, position, returnTo, mutedOn, audible>>
 disk   == <<saved, ring>>
 memory == <<minute, ringer, cutting>>
-wishes == <<published, asked, pressedOn>>
+wishes == <<published, beforeEnd, edited, asked, pressedOn>>
 duties == <<unseen, unseenTrue, leftOut, reached, due, trueMinutes, trulyDue, silenced, mutedRings,
             mutedEarly>>
 sounds == <<sounded, twice, early>>
 ghosts == <<wishes, duties, sounds, wrongBell, quietRings>>
-counts == <<clockSets, crashes, publishes>>
+counts == <<clockSets, crashes, publishes, ends>>
 vars   == <<clock, real, speaker, disk, memory, ghosts, turnVolumes, counts>>
 
 \* "none" means that the table has no row. Besides these four, a row can be "waiting", "withdrawn",
@@ -100,15 +110,70 @@ Claimed == {"ringing", "rang", "interrupted", "failed"}
 
 Idle == [step |-> "idle", minute |-> NoMinute, bell |-> 0]
 
+Day(m) == m \div DayLength
+
 \* The date is what mutes a bell, so the day after a muted day is not muted.
-MutedOn(day, m) == day # NoDay /\ m \div DayLength = day
+MutedOn(day, m) == day # NoDay /\ Day(m) = day
 
 \* The user mutes only today. So a mute for a day after the one on the clock means that the clock was
 \* wrong then or is wrong now, and it does not count any more.
-UpToToday(day, now) == IF day # NoDay /\ now \div DayLength < day THEN NoDay ELSE day
+UpToToday(day, now) == IF day # NoDay /\ Day(now) < day THEN NoDay ELSE day
 
 \* A minute that rang, tried to, or was muted. It never rings again.
 IsOver(rows, m) == \E b \in Bells : rows[m][b] \notin {"none", "waiting", "withdrawn"}
+
+(***************************************************************************)
+(* What rings on a date: calendar.ts                                       *)
+(***************************************************************************)
+
+Silent == [m \in Minute |-> {}]
+NoRow == [id |-> 0, from |-> NoDay, to |-> NoDay, off |-> TRUE, week |-> Silent]
+NoLater == [from |-> NoDay, week |-> Silent]
+
+Covers(row, day) == row.from <= day /\ day <= row.to
+
+\* `dayOn` and `bellsBetween`. The rows are a sequence, because the code takes the first row with
+\* bells that covers the date. Only a publish can leave two of them there, and only for past dates.
+BellsOn(plan, day, m) ==
+    LET covering == SelectSeq(plan.rows, LAMBDA row : Covers(row, day))
+        daysOff  == SelectSeq(covering, LAMBDA row : row.off)
+        others   == SelectSeq(covering, LAMBDA row : ~row.off)
+        hasBegun == plan.later.from # NoDay /\ plan.later.from <= day /\ Bug # "laterNeverBegins"
+    IN  IF daysOff # <<>> /\ ~(Bug = "rowBeatsDayOff" /\ others # <<>>) THEN {}
+        ELSE IF others # <<>> THEN Head(others).week[m]
+        ELSE IF hasBegun THEN plan.later.week[m]
+        ELSE plan.usual[m]
+
+\* `endBefore` in calendar.ts takes `today` and the dates after it out of a row.
+EndBefore(row, today) ==
+    IF row.to < today THEN <<row>>
+    ELSE IF row.from < today /\ Bug # "endForgetsThePast"
+        THEN <<[row EXCEPT !.to = IF Bug = "endsTomorrow" THEN today ELSE today - 1]>>
+    ELSE <<>>
+
+\* `endBefore` for the rows with one of the ids. The other rows stay as they are.
+RECURSIVE EndIn(_, _, _)
+EndIn(rows, ids, today) ==
+    IF rows = <<>> THEN <<>>
+    ELSE (IF Head(rows).id \in ids THEN EndBefore(Head(rows), today) ELSE <<Head(rows)>>)
+             \o EndIn(Tail(rows), ids, today)
+
+IdsOf(rows) == {rows[i].id : i \in DOMAIN rows}
+
+\* `withHistory` in calendar.ts: the dates before `today` of the live rows that the plan leaves out.
+WithHistory(plan, today) ==
+    LET missing == SelectSeq(live.rows, LAMBDA row : row.id \notin IdsOf(plan.rows))
+    IN  IF Bug = "publishForgetsThePast" THEN plan
+        ELSE [plan EXCEPT !.rows = @ \o EndIn(missing, IdsOf(missing), today)]
+
+\* The bells that a catch-up at `now` finds in the live plan, for each minute.
+LiveBells(now) ==
+    LET plan == IF Bug = "draftRowRings" THEN [live EXCEPT !.rows = draft.rows] ELSE live
+    IN  [m \in Minute |->
+            IF Bug = "gapFollowsToday" THEN BellsOn(plan, Day(now), m)
+            ELSE IF Bug = "dayOffIsMissed" /\ m < now
+                THEN BellsOn([plan EXCEPT !.rows = SelectSeq(@, LAMBDA row : ~row.off)], Day(m), m)
+            ELSE BellsOn(plan, Day(m), m)]
 
 (***************************************************************************)
 (* Catching up: `catchUp` in ringRecord.ts, one transaction at the minute  *)
@@ -160,11 +225,11 @@ Withdrawn(now) ==
 
 HasWaiting(rows, m) == \E b \in Bells : rows[m][b] = "waiting"
 
-\* One minute that the catch-up at `now` covers, under a week, while `day` is muted. A withdrawn ring
+\* One minute that the catch-up at `now` covers, with its bells, while `day` is muted. A withdrawn ring
 \* gets its chance again. In a past minute that means that it was missed, on a muted day too.
-RecordBells(rows, m, week, now, day) ==
+RecordBells(rows, m, bells, now, day) ==
     [b \in Bells |->
-        IF b \notin week[m] THEN rows[m][b]
+        IF b \notin bells[m] THEN rows[m][b]
         ELSE IF IsOver(rows, m)
             THEN IF rows[m][b] # "none" \/ Bug = "claimedMinuteSkipped" THEN rows[m][b]
                  ELSE IF Bug = "claimedMinuteRingsNewBell" THEN "waiting"
@@ -187,9 +252,10 @@ CaughtUp(now, day) ==
                            IF Withdrawn(now)[m][b] = "muted" THEN "withdrawn"
                            ELSE Withdrawn(now)[m][b]]]
                    ELSE Withdrawn(now)
+        bells == LiveBells(now)
         after == [m \in Minute |->
                     IF After(now) < m /\ m <= now
-                    THEN RecordBells(rows, m, live, now, day)
+                    THEN RecordBells(rows, m, bells, now, day)
                     ELSE rows[m]]
     IN  IF now = position THEN ring
         ELSE IF Bug # "missedIsStored" THEN after
@@ -243,10 +309,12 @@ SetClock ==
          /\ OnlyFarBack => to = real \/ to < Start - Limit
          /\ ClockMoves(to, {m \in Minute \ reached : /\ clock < m /\ m < to
                                                      /\ CountUnseenSetBack \/ position < m}, real)
-    /\ UNCHANGED <<speaker, disk, memory, wishes, sounds, wrongBell, quietRings, crashes, publishes>>
+    /\ UNCHANGED <<speaker, disk, memory, wishes, sounds, wrongBell, quietRings, crashes, publishes,
+                   ends>>
 
-\* At a look, a publish, or a mute, the bells of the published week become due in the minutes that
-\* count. `day` is the muted day after this step. The minutes before it had the day in `asked`.
+\* At a look and at every act of the user that catches up first, the bells that the user made live
+\* before that act become due in the minutes that count. `day` is the muted day after this step. The
+\* minutes before it had the day in `asked`.
 BecomeDue(day) ==
     LET \* After a far jump back, the minutes that were too long ago may be recent again.
         again   == IF clock < position - Limit THEN {m \in leftOut : m <= clock} ELSE {}
@@ -290,37 +358,68 @@ CrashAndRestart ==
     /\ ring' = IF Bug # "claimNotFlushed" THEN ring
                ELSE [m \in Minute |-> [b \in Bells |->
                        IF ring[m][b] = "ringing" THEN "waiting" ELSE ring[m][b]]]
-    /\ UNCHANGED <<clock, real, speaker, draft, live, position, returnTo, audible, ghosts, clockSets,
-                   publishes>>
+    /\ UNCHANGED <<clock, real, speaker, plans, position, returnTo, audible, ghosts, clockSets,
+                   publishes, ends>>
 
 (***************************************************************************)
 (* The user                                                                *)
 (***************************************************************************)
 
+\* The plans that the user can save. The second line is `saveWeek` in screen.ts: a new week takes the
+\* place of a later start that has come by the clock, and leaves the rows alone.
+Edits ==
+    Plans \cup
+    {[draft EXCEPT !.usual = plan.usual,
+                   !.later = IF @.from <= Day(clock) THEN NoLater ELSE @] : plan \in Plans}
+
 SaveDraft ==
     /\ HasDraft
-    /\ \E week \in Weeks \ {draft} :
-         /\ draft' = week
-         /\ live' = IF Bug = "saveGoesLive" THEN week ELSE live
-    /\ UNCHANGED <<clock, real, speaker, position, returnTo, mutedOn, audible, ring, memory, ghosts,
+    /\ \E plan \in Edits \ {draft} :
+         /\ draft' = plan
+         /\ live' = IF Bug = "saveGoesLive" THEN plan ELSE live
+    /\ edited' = (draft' # live')
+    /\ UNCHANGED <<clock, real, speaker, ended, position, returnTo, mutedOn, audible, ring, memory,
+                   published, beforeEnd, asked, pressedOn, duties, sounds, wrongBell, quietRings,
                    counts>>
 
 \* `setVolume` writes the volume and no ring.
 SetVolume ==
     /\ HasVolume
     /\ audible' = ~audible
-    /\ UNCHANGED <<clock, real, speaker, draft, live, position, returnTo, mutedOn, ring, memory, ghosts,
+    /\ UNCHANGED <<clock, real, speaker, plans, position, returnTo, mutedOn, ring, memory, ghosts,
                    counts>>
 
-\* One transaction: catch up under the old week, then replace the week.
+\* What the user makes live, in the words of docs/bell-engine.md. Only the rules use it, so it does not
+\* share a definition with `BellsOn`.
+Promised(plan, m) ==
+    LET rows  == {row \in {plan.rows[i] : i \in DOMAIN plan.rows} : Covers(row, Day(m))}
+        begun == plan.later.from \in 0..Day(m)
+    IN  {b \in Bells :
+            /\ \A row \in rows : ~row.off
+            /\ \/ \E row \in rows : b \in row.week[m]
+               \/ rows = {} /\ b \in (IF begun THEN plan.later.week[m] ELSE plan.usual[m])}
+
+\* A publish of a plan. A past date of a live row that the plan leaves out stays what it was. When the
+\* plan has a row of its own for such a date, the design promises nothing, and the engine decides.
+PromisedByPublish(plan, m) ==
+    LET CoveredIn(rows) == \E i \in DOMAIN rows : Covers(rows[i], Day(m))
+        missing == SelectSeq(live.rows, LAMBDA row : row.id \notin IdsOf(plan.rows))
+    IN  IF Day(m) >= Day(clock) \/ ~CoveredIn(missing) THEN Promised(plan, m)
+        ELSE IF CoveredIn(plan.rows) THEN BellsOn(live', Day(m), m)
+        ELSE published[m]
+
+\* One transaction: catch up under the old plan, then replace the plan. The draft gets the same rows.
 Publish ==
     /\ publishes < MaxPublishes
     /\ publishes' = publishes + 1
-    /\ \E week \in Weeks \ {live} :
-         /\ HasDraft => week = draft
-         /\ live' = week
-         /\ published' = week
-         /\ draft' = week
+    /\ \E plan \in IF HasDraft THEN {draft} ELSE Plans :
+         /\ plan # live \/ ended # NoRow
+         /\ live' = WithHistory(plan, Day(clock))
+         /\ published' = [m \in Minute |-> PromisedByPublish(plan, m)]
+         /\ draft' = live'
+    /\ ended' = NoRow
+    /\ beforeEnd' = Silent
+    /\ edited' = FALSE
     /\ IF Bug = "publishWithoutCatchUp"
          THEN UNCHANGED <<position, returnTo, ring>>
          ELSE ring' = CaughtUp(clock, MuteAt(clock)) /\ CatchUp(clock)
@@ -328,14 +427,62 @@ Publish ==
     /\ asked' = UpToToday(asked, clock)
     /\ BecomeDue(asked)
     /\ UNCHANGED <<clock, real, speaker, audible, memory, pressedOn, sounds, wrongBell, quietRings,
-                   clockSets, crashes>>
+                   clockSets, crashes, ends>>
+
+\* What `endRow` and `undoEnd` share: one transaction that catches up under the old plan first.
+ChangeRows(without) ==
+    /\ ends < MaxEnds
+    /\ ends' = ends + 1
+    /\ IF Bug = without
+         THEN UNCHANGED <<position, returnTo, ring, mutedOn>>
+         ELSE /\ ring' = CaughtUp(clock, MuteAt(clock))
+              /\ CatchUp(clock)
+              /\ mutedOn' = MuteAfter(clock)
+    /\ asked' = UpToToday(asked, clock)
+    /\ BecomeDue(asked)
+    /\ UNCHANGED <<clock, real, speaker, audible, memory, edited, pressedOn, sounds, wrongBell,
+                   quietRings, clockSets, crashes, publishes>>
+
+\* `endRow` in ringRecord.ts, for a live row that covers the date on the clock.
+EndRow ==
+    /\ \E row \in {live.rows[i] : i \in DOMAIN live.rows} :
+         LET today == Day(clock)
+             rest  == [live EXCEPT !.rows = SelectSeq(@, LAMBDA other : other.id # row.id)]
+         IN  /\ Covers(row, today)
+             /\ live' = [live EXCEPT !.rows = EndIn(@, {row.id}, today)]
+             /\ draft' = IF Bug = "endKeepsDraft" THEN draft
+                         ELSE [draft EXCEPT !.rows = EndIn(@, {row.id}, today)]
+             /\ ended' = row
+             /\ published' = [m \in Minute |->
+                               IF Day(m) < today THEN published[m] ELSE Promised(rest, m)]
+             /\ beforeEnd' = published
+    /\ ChangeRows("endWithoutCatchUp")
+
+\* `undoEnd` in ringRecord.ts. It does nothing when the draft would have two rows with bells on a date
+\* that is not over.
+UndoEnd ==
+    LET today == Day(clock)
+        Back(rows) == <<ended>> \o SelectSeq(rows, LAMBDA row : row.id # ended.id)
+        Clash(rows) == \E i, j \in DOMAIN rows :
+            /\ i < j /\ ~rows[i].off /\ ~rows[j].off
+            /\ today <= rows[i].to /\ today <= rows[j].to
+            /\ rows[i].from <= rows[j].to /\ rows[j].from <= rows[i].to
+    IN  /\ ended # NoRow
+        /\ today <= ended.to
+        /\ ~Clash(Back(draft.rows))
+        /\ live' = IF Bug = "undoBringsNothingBack" THEN live ELSE [live EXCEPT !.rows = Back(@)]
+        /\ draft' = [draft EXCEPT !.rows = Back(@)]
+        /\ ended' = NoRow
+        /\ published' = beforeEnd
+        /\ beforeEnd' = Silent
+        /\ ChangeRows("undoWithoutCatchUp")
 
 \* One transaction: catch up under the old mute, mute the bells of this minute that still wait, then
 \* keep the date. An unmute catches up and forgets the date.
 SetMuted ==
-    /\ DayLength # 0
+    /\ HasMute
     /\ \E on \in BOOLEAN :
-         LET day  == IF on THEN clock \div DayLength ELSE NoDay
+         LET day  == IF on THEN Day(clock) ELSE NoDay
              rows == CaughtUp(clock, IF Bug = "muteBeforeCatchUp" THEN day ELSE MuteAt(clock))
          IN  /\ ring' = [m \in Minute |-> [b \in Bells |->
                     IF on /\ m = clock /\ rows[m][b] = "waiting" /\ Bug # "muteKeepsWaiting"
@@ -346,7 +493,7 @@ SetMuted ==
                     ELSE rows[m][b]]]
              /\ mutedOn' = day
              /\ asked' = day
-             /\ pressedOn' = IF HasRealTime /\ on THEN pressedOn \cup {real \div DayLength}
+             /\ pressedOn' = IF HasRealTime /\ on THEN pressedOn \cup {Day(real)}
                              ELSE pressedOn
              \* The turn is cut in a step of its own only when a bell could be claimed before that.
              /\ cutting' = (\/ cutting
@@ -357,8 +504,8 @@ SetMuted ==
              /\ live' = IF ~on /\ Bug = "unmuteGoesLive" THEN draft ELSE live
              /\ BecomeDue(day)
     /\ CatchUp(clock)
-    /\ UNCHANGED <<clock, real, speaker, audible, draft, ringer, published, sounds, wrongBell,
-                   quietRings, counts>>
+    /\ UNCHANGED <<clock, real, speaker, audible, draft, ended, ringer, published, beforeEnd, edited,
+                   sounds, wrongBell, quietRings, counts>>
 
 (***************************************************************************)
 (* The loop                                                                *)
@@ -377,9 +524,13 @@ LookAt(now) ==
     /\ mutedOn' = MuteAfter(now)
     /\ asked' = UpToToday(asked, clock)
     /\ minute' = now
+    \* The bug: a later start is written down when it comes, so a wrong clock makes it permanent.
+    /\ live' = IF Bug = "laterIsWrittenDown" /\ live.later.from \in 0..Day(now)
+                 THEN [live EXCEPT !.usual = live.later.week, !.later = NoLater]
+                 ELSE live
     /\ BecomeDue(asked)
-    /\ UNCHANGED <<clock, real, speaker, draft, live, audible, ringer, cutting, published, pressedOn,
-                   sounds, wrongBell, quietRings, counts>>
+    /\ UNCHANGED <<clock, real, speaker, draft, ended, audible, ringer, cutting, published, beforeEnd,
+                   edited, pressedOn, sounds, wrongBell, quietRings, counts>>
 
 Look ==
     \/ LookAt(clock)
@@ -552,19 +703,20 @@ Init ==
     /\ silenced = {} /\ mutedRings = {} /\ mutedEarly = {} /\ quietRings = {} /\ turnVolumes = {}
     /\ audible = TRUE
     /\ speaker \in BOOLEAN
-    /\ live \in Weeks /\ draft = live /\ published = live
+    /\ live \in Plans /\ draft = live /\ ended = NoRow
+    /\ published = [m \in Minute |-> Promised(live, m)] /\ beforeEnd = Silent /\ edited = FALSE
     /\ ring = [m \in Minute |-> [b \in Bells |->
-                IF m = Start /\ b \in live[m] THEN "waiting" ELSE "none"]]
+                IF m = Start /\ b \in LiveBells(m)[m] THEN "waiting" ELSE "none"]]
     /\ ringer = Idle
     /\ unseen = {} /\ unseenTrue = {} /\ leftOut = {}
     \* The time before the first look counts as over.
     /\ reached = 0..Start
-    /\ due = [m \in Minute |-> IF m = Start THEN live[m] ELSE {}]
+    /\ due = [m \in Minute |-> IF m = Start THEN published[m] ELSE {}]
     /\ trueMinutes = IF HasRealTime THEN {Start} ELSE {}
     /\ trulyDue = IF HasRealTime THEN due ELSE [m \in Minute |-> {}]
     /\ sounded = {} /\ early = {}
     /\ twice = FALSE /\ wrongBell = FALSE
-    /\ clockSets = 0 /\ crashes = 0 /\ publishes = 0
+    /\ clockSets = 0 /\ crashes = 0 /\ publishes = 0 /\ ends = 0
 
 \* Kept for the rules, after every step. A reading ends the step "ready", so a later change of the
 \* volume does not count.
@@ -577,7 +729,8 @@ WatchVolume ==
 
 Next ==
     /\ \/ Tick \/ SetClock \/ SpeakerChanges \/ CrashAndRestart
-       \/ SaveDraft \/ Publish \/ SetMuted \/ SetVolume \/ CutForMute \/ Stop \/ RingNow \/ HandEnds
+       \/ SaveDraft \/ Publish \/ EndRow \/ UndoEnd
+       \/ SetMuted \/ SetVolume \/ CutForMute \/ Stop \/ RingNow \/ HandEnds
        \/ Look \/ Pick \/ Ready \/ FindVolumeZero \/ MuteRing \/ LeaveWaiting \/ Claim
        \/ Play \/ PlayEnds
     /\ WatchVolume
@@ -628,12 +781,20 @@ ClaimedBeforeSound ==
 HasCaughtUp == position = clock
 
 \* By the clock. A bell was due when the clock last reached its minute, if the bell was then in
-\* the published week, and the minute was in the last 31 days when Genta next looked. Each due bell
-\* has a row, whatever happened to it.
+\* the bells that the user made live, and the minute was in the last 31 days when Genta next looked.
+\* Each due bell has a row, whatever happened to it.
 Recorded ==
     HasCaughtUp =>
         \A m \in Minute : (clock - Limit < m /\ m <= clock) =>
             \A b \in due[m] : ring[m][b] # "none"
+
+\* The other way round. Genta writes a row, or gives a withdrawn one its chance again, only for a bell
+\* that the user made live for that minute, and only once the clock has reached it. So a day off, or a
+\* minute without a bell in a stretch, never gets a row that says that a bell was missed.
+OnlyDueBellsRecorded ==
+    [][\A m \in Minute, b \in Bells :
+          (ring[m][b] \in {"none", "withdrawn"} /\ ring'[m][b] # ring[m][b]) =>
+              m <= clock /\ b \in published[m]]_vars
 
 \* The reason is true. A ring says `muted` only when the clock showed its minute while the user had
 \* that day muted, or when the volume was 0 in the bell's turn while the clock showed its minute.
@@ -650,7 +811,7 @@ MissedStaysMissed ==
 SoundIsHeard == HasVolume /\ ringer.step = "playing" => TRUE \in turnVolumes
 
 \* By the true time. A bell was truly due when the clock showed its minute at the true time, and
-\* the bell was in the published week. Once the clock is right, each of those bells has a row,
+\* the user had made it live for that minute. Once the clock is right, each of those bells has a row,
 \* even when the clock was wrong in between.
 NothingForgotten ==
     (HasCaughtUp /\ clock = real) =>
@@ -670,18 +831,30 @@ NothingAddedToThePast ==
         \A m \in trueMinutes : \A b \in Bells :
             (m < clock /\ ring[m][b] # "none") => b \in trulyDue[m]
 
+\* The same for the first day, and for the bells that the plan has there after a publish or an undo.
+\* With LaterChangesSpec, the first day is a past date for that change.
+NothingAddedToTheFirstDay ==
+    (HasCaughtUp /\ ended = NoRow) =>
+        \A m \in trueMinutes : \A b \in published[m] :
+            (Day(m) = 0 /\ m < clock /\ ring[m][b] # "none") => b \in trulyDue[m]
+
+\* Not promised by the design. When a minute without bells truly comes, the record names no bell in it.
+SilentMinuteShowsNothing ==
+    (HasCaughtUp /\ clock = real /\ published[clock] = {}) =>
+        \A b \in Bells : ring[clock][b] # "none" => b \in trulyDue[clock]
+
 \* A due bell whose minute is on the clock can still ring, unless its minute already rang or was
 \* muted.
 GetsItsChance ==
     (HasCaughtUp /\ \A b \in Bells : ring[clock][b] \notin Claimed \cup {"muted"}) =>
         \A b \in due[clock] : ring[clock][b] = "waiting"
 
-\* By the true time, and for a week that never changes. Once the clock is right, each bell of the
+\* By the true time, and for a plan that never changes. Once the clock is right, each bell of the
 \* last 31 days has a row, even when the clock was wrong at the time of the bell.
 NoRealBellLost ==
     (HasCaughtUp /\ clock = real) =>
         \A m \in Minute : (Start < m /\ real - Limit < m /\ m <= real) =>
-            \A b \in live[m] : ring[m][b] # "none"
+            \A b \in published[m] : ring[m][b] # "none"
 
 \* The same, for the first 31 days. After a longer gap, a small correction can bring back a minute
 \* that the last catch-up found too old to record.
@@ -714,26 +887,42 @@ MutedInItsMinute ==
 \* when Genta sees an earlier date before the date of a wrong mute really comes, as
 \* SeenBeforeThatDate says.
 MutedOnlyOnItsDay ==
-    (HasCaughtUp /\ clock = real /\ MutedOn(mutedOn, clock)) => clock \div DayLength \in pressedOn
+    (HasCaughtUp /\ clock = real /\ MutedOn(mutedOn, clock)) => Day(clock) \in pressedOn
 
 \* Not promised by the design. A mute lasts for the true day on which the user asked for it.
 TrueDayStaysMuted ==
     (/\ HasCaughtUp /\ clock = real /\ asked # NoDay
-     /\ clock \div DayLength \in pressedOn) =>
+     /\ Day(clock) \in pressedOn) =>
         ~HasWaiting(ring, clock)
 
 \* The price of dropping a mute for a later date. The user mutes the true day and never unmutes it, as
 \* OnlyTrueMutes says, and the day stays silent. The design promises it only while the clock shows no
 \* earlier date.
 MutedDayStaysSilent ==
-    (HasCaughtUp /\ clock = real /\ clock \div DayLength \in pressedOn) => ~HasWaiting(ring, clock)
+    (HasCaughtUp /\ clock = real /\ Day(clock) \in pressedOn) => ~HasWaiting(ring, clock)
 
 (***************************************************************************)
-(* Rule 3. Editing changes nothing that rings until the user publishes.    *)
+(* Rule 3. Editing changes nothing that rings until the user makes it      *)
+(* live, with a publish, by ending a row, or by bringing that row back.    *)
 (***************************************************************************)
 
-\* Genta claims a bell only when the bell was due, by the clock and the published week.
+\* Genta claims a bell only when the bell was due, by the clock and by what the user made live.
 OnlyPublishedBellsRing == ~wrongBell
+
+\* While the user has saved nothing, a publish would change nothing. So a publish never brings back a
+\* row that ended early, and never ends one that came back.
+NothingWaitsUnasked == ~edited => draft = live
+
+\* Not promised by the design. When a row ended early, no true day from then on has it.
+EndedRowIsOver ==
+    (HasCaughtUp /\ clock = real /\ ended # NoRow) =>
+        \A i \in DOMAIN live.rows : live.rows[i].id = ended.id => ~Covers(live.rows[i], Day(real))
+
+\* Not promised by the design, and only for plans that all have a later start. The usual week before it
+\* rings until its date has truly come, whatever the user does to the week after it.
+OldWeekUntilTheStart ==
+    (HasCaughtUp /\ clock = real /\ live.later = NoLater) =>
+        \E plan \in Plans : plan.later.from <= Day(real)
 
 (***************************************************************************)
 (* Not rules. Each config `can-*` expects one to break, which proves that  *)
@@ -761,18 +950,41 @@ NeverRingsAfterACut ==
 
 NeverRingsAfterAnUnmute ==
     ~\E m, later \in Minute, b \in Bells :
-        /\ m \in silenced /\ m < later /\ m \div DayLength = later \div DayLength
+        /\ m \in silenced /\ m < later /\ Day(m) = Day(later)
         /\ ring[later][b] = "rang"
 
 NeverRingsTheDayAfter ==
     ~\E m \in silenced, b \in Bells :
-        /\ asked = m \div DayLength /\ ring[clock][b] = "rang" /\ asked < clock \div DayLength
+        /\ asked = Day(m) /\ ring[clock][b] = "rang" /\ asked < Day(clock)
 
 NeverPlays == ringer.step # "playing"
 
 \* Bell 2 of a minute rang after volume 0 muted bell 1.
 NeverRingsAfterVolumeZero ==
     ~\E m \in Minute : <<m, 1>> \in quietRings /\ ring[m][2] = "rang"
+
+\* The next four are about the calendar. A bell of a row rang.
+NeverRingsOnAStretch ==
+    ~\E m \in Minute, b \in Bells, i \in DOMAIN live.rows :
+        /\ ring[m][b] = "rang" /\ b \in live.rows[i].week[m] /\ b \notin live.usual[m]
+        /\ Covers(live.rows[i], Day(m))
+
+\* A bell of the later week rang, and Genta took no step on the day before.
+NeverRingsAfterALaterStart ==
+    ~\E m \in Minute, b \in Bells :
+        /\ ring[m][b] = "rang" /\ b \notin live.usual[m] /\ live.later.from = Day(m)
+        /\ \E before \in Minute : /\ Day(before) = Day(m) - 1
+                                  /\ HasWaiting(ring, before)
+
+\* A usual bell rang on a day off that ended early, or in a stretch without that bell.
+NeverRingsAfterAnEnd ==
+    ~\E m \in Minute, b \in Bells :
+        /\ ring[m][b] = "rang" /\ Covers(ended, Day(m)) /\ b \notin ended.week[m]
+
+\* The row came back after a bell rang without it. The bell stays in the record.
+NeverRingsBeforeAnUndo ==
+    ~\E m \in Minute, b \in Bells :
+        /\ ring[m][b] = "rang" /\ b \notin published[m] /\ ends = 2 /\ ended = NoRow
 
 \* The user turned the volume up after the reading, and the ring is about to say `muted`.
 NeverMutesBehindTheVolume == ~(ringer.step = "mute" /\ audible)
@@ -789,22 +1001,27 @@ SoundStartsAtOnce == ringer.step \in {"claim", "claimed"} => clock' = clock
 \* The user mutes one day at one time, and can unmute it. This keeps a config small.
 MutesOnce == asked' \notin {asked, NoDay} => silenced = {}
 
-\* TLC still checks the rules in the first state that an action constraint cuts off. The next four are
+\* TLC still checks the rules in the first state that an action constraint cuts off. The next five are
 \* part of a spec instead, because the rules that they go with may break in that state.
 \*
 \* The user mutes only while the clock is right, and never unmutes. A look at an earlier date may still
 \* drop the mute.
 OnlyTrueMutes ==
     /\ pressedOn' # pressedOn => clock = real
-    /\ asked # NoDay /\ asked <= clock \div DayLength => asked' # NoDay
-NoEarlierDate == asked # NoDay => asked <= clock' \div DayLength
+    /\ asked # NoDay /\ asked <= Day(clock) => asked' # NoDay
+NoEarlierDate == asked # NoDay => asked <= Day(clock')
 
 \* A mute for a date that is still to come is over before that date comes.
 SeenBeforeThatDate ==
-    (asked # NoDay /\ real \div DayLength < asked) => real' \div DayLength < asked
+    (asked # NoDay /\ Day(real) < asked) => Day(real') < asked
 \* No midnight passes while the clock is wrong.
-RightAtMidnight == clock # real => real' \div DayLength = real \div DayLength
+RightAtMidnight == clock # real => Day(real') = Day(real)
 
+\* A publish and an undo come on a date after the first one. A row can end early on any date.
+ChangesOnALaterDate ==
+    (publishes' # publishes \/ (ended # NoRow /\ ended' = NoRow)) => Day(clock) > 0
+
+LaterChangesSpec == Init /\ [][Next /\ ChangesOnALaterDate]_vars
 TrueMutesSpec == Init /\ [][Next /\ OnlyTrueMutes]_vars
 TrueMutesNeverBehindSpec == Init /\ [][Next /\ OnlyTrueMutes /\ NoEarlierDate]_vars
 SeenBeforeThatDateSpec == Init /\ [][Next /\ SeenBeforeThatDate]_vars
@@ -816,15 +1033,18 @@ OnlyStopEndsBellOne ==
 OnlyCutsSoundsByHand == ringer.step = "idle" => ringer'.step \in {"idle", "hand"}
 
 (***************************************************************************)
-(* Weeks for the configs.                                                  *)
+(* Plans for the configs. The first ones have the same week on every date. *)
 (***************************************************************************)
 
-EveryWeek == [Minute -> SUBSET Bells]
+SameWeek(week) == [usual |-> week, rows |-> <<>>, later |-> NoLater]
+
+EveryWeek == {SameWeek(week) : week \in [Minute -> SUBSET Bells]}
 
 \* The weeks with one ring at most.
-SparseWeeks == {week \in EveryWeek : Cardinality({<<m, b>> \in Minute \X Bells : b \in week[m]}) <= 1}
+SparseWeeks ==
+    {plan \in EveryWeek : Cardinality({<<m, b>> \in Minute \X Bells : b \in plan.usual[m]}) <= 1}
 
-Week(rings) == [m \in Minute |-> {b \in Bells : <<m, b>> \in rings}]
+Week(rings) == SameWeek([m \in Minute |-> {b \in Bells : <<m, b>> \in rings}])
 
 \* Two bells share a minute. Then one of them is taken out, moved, or joined by another.
 SomeWeeks == {
@@ -833,7 +1053,7 @@ SomeWeeks == {
     Week({<<2, 1>>, <<2, 2>>, <<3, 1>>, <<3, 2>>})}
 
 \* A bell in every minute, also in the last one of a day and the first one of the next.
-FullWeek == {[m \in Minute |-> Bells]}
+FullWeek == {SameWeek([m \in Minute |-> Bells])}
 
 \* One bell, in the last minute of one of two days.
 LastMinuteWeeks == {Week({<<1, 1>>}), Week({<<3, 1>>})}
@@ -845,4 +1065,56 @@ TwoWeeks == {
 RenamedWeeks == {
     Week({<<1, 1>>, <<2, 1>>}),
     Week({<<1, 2>>, <<2, 1>>})}
+
+(***************************************************************************)
+(* Plans with a calendar. Every date has the same usual bells, so a date   *)
+(* that differs differs because of its row or of the later start.          *)
+(***************************************************************************)
+
+\* Bell b in minute t of every day, for each <<t, b>>.
+Daily(rings) == [m \in Minute |-> {b \in Bells : <<m % DayLength, b>> \in rings}]
+
+DayOff(id, from, to) == [id |-> id, from |-> from, to |-> to, off |-> TRUE, week |-> Silent]
+Stretch(id, from, to, week) == [id |-> id, from |-> from, to |-> to, off |-> FALSE, week |-> week]
+
+\* The usual bell is bell 1, in the first two minutes of a day. A stretch leaves the first one out, and
+\* has bell 2 in place of the second. A later week has bell 2 in the first one alone.
+Usual == Daily({<<0, 1>>, <<1, 1>>})
+Other == Daily({<<1, 2>>})
+Later == Daily({<<0, 2>>})
+
+Dated(rows) == [usual |-> Usual, rows |-> rows, later |-> NoLater]
+From(day, plan) == [plan EXCEPT !.later = [from |-> day, week |-> Later]]
+
+DayOffPlans == {Dated(<<DayOff(1, 1, 1)>>)}
+StretchPlans == {Dated(<<Stretch(1, 1, 1, Other)>>)}
+LaterPlans == {From(1, Dated(<<>>))}
+
+\* Every kind of date, and the ways in which they can meet: a day off inside a stretch, a later start
+\* on the day before a day off, and one that comes behind a stretch.
+DatedPlans == DayOffPlans \cup StretchPlans \cup LaterPlans \cup {
+    Dated(<<Stretch(1, 1, 2, Other), DayOff(2, 2, 2)>>),
+    From(1, Dated(<<DayOff(1, 2, 2)>>)),
+    From(1, Dated(<<Stretch(1, 1, 1, Other)>>))}
+
+\* The first day is a day off, or it is not.
+FirstDayOff == {Dated(<<>>), Dated(<<DayOff(1, 0, 0)>>)}
+
+\* A row over all days, and the usual week alone.
+LongDayOff == {Dated(<<>>), Dated(<<DayOff(1, 0, 2)>>)}
+LongStretch == {Dated(<<>>), Dated(<<Stretch(1, 0, 2, Other)>>)}
+
+\* The same row with other dates, and the same dates with another week.
+MovedDayOff == {Dated(<<DayOff(1, 0, 0)>>), Dated(<<DayOff(1, 1, 1)>>)}
+UsualOrOther == {Dated(<<>>), [Dated(<<>>) EXCEPT !.usual = Other]}
+
+\* A row, or a later start, that the user adds. It can begin before the date of the publish.
+AddedStretch == {Dated(<<>>), Dated(<<Stretch(1, 0, 0, Other)>>)}
+AddedStart == {Dated(<<>>), From(0, Dated(<<>>))}
+
+\* Two later starts on the same date, with other weeks before them.
+TwoStarts == {From(1, Dated(<<>>)), [From(1, Dated(<<>>)) EXCEPT !.usual = Other]}
+
+\* All kinds of dates in two plans, for the configs with many clock changes.
+FewDatedPlans == StretchPlans \cup {From(1, Dated(<<DayOff(1, 2, 2)>>))}
 =============================================================================
