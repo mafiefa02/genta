@@ -188,6 +188,19 @@ layer(NodeServices.layer)("Screen", (it) => {
     }),
   );
 
+  it.effect("keeps today in time order when a later bell rang under a wrong clock", () =>
+    Effect.gen(function* () {
+      const { runGenta, setWallClock } = yield* makeComputer(JAKARTA, `${MONDAY} 06:46`);
+      yield* Effect.gen(function* () {
+        yield* publish({ monday: [bell("06:45", "Masuk"), bell("06:47", "Doa")] });
+        yield* TestClock.adjust("80 seconds");
+        yield* setWallClock(`${MONDAY} 06:44`);
+        yield* TestClock.adjust("10 seconds");
+        assert.deepStrictEqual(yield* today, ["06:45 Masuk coming", "06:47 Doa rang"]);
+      }).pipe(runGenta);
+    }),
+  );
+
   it.effect("rings, stops, and mutes by hand", () =>
     Effect.gen(function* () {
       const { computer, runGenta } = yield* makeComputer(JAKARTA, `${MONDAY} 06:40`);
