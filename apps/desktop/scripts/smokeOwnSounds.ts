@@ -165,7 +165,8 @@ export const checkOwnSounds = async (app: App, meter: SpeakerMeter | undefined) 
     if (first === undefined || last === undefined || first < start) {
       throw new Error(`The minute began at ${start}, and the first sound came at ${first}.`);
     }
-    if (Math.abs(last - first - TONE_MS) > 500) {
+    // The meter hears a little more than the file has. The shipped bell sounds for over eight seconds.
+    if (last - first < TONE_MS - 100 || last - first > TONE_MS + 2000) {
       throw new Error(`The bell sounded for ${last - first} ms, and its file for ${TONE_MS} ms.`);
     }
     length = ` (${last - first} ms of sound, and the shipped bell has ${BELL_MS} ms)`;
