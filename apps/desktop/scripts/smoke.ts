@@ -32,6 +32,7 @@ import {
   checkFirstEntry,
   disableEntry,
 } from "./smokeLogin.ts";
+import { checkOwnSounds } from "./smokeOwnSounds.ts";
 import { checkFirstRun, checkScreen, checkSpeakerGone } from "./smokeScreen.ts";
 import { checkSounds } from "./smokeSounds.ts";
 import { forgetLoginEntry } from "./windowsLogin.ts";
@@ -111,6 +112,7 @@ try {
   // The screen is a new one, so this also checks a second connection.
   await launchAgain(first);
   await checkScreen(first, meter);
+  await checkOwnSounds(first, meter);
 
   const { app: last, checkRecord } = await checkBells({
     app: first,

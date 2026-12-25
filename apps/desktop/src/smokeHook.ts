@@ -11,6 +11,7 @@ import { LocalDate, LocalMinute } from "./bells/localTime.ts";
 import { type RecordError, RingRecord } from "./bells/ringRecord.ts";
 import { Sound, SoundPlayer, Volume } from "./bells/soundPlayer.ts";
 import type { makeNotifications } from "./notifications.ts";
+import { Screen } from "./screen/screen.ts";
 import { snapshotsTaken } from "./screen/windowLink.ts";
 
 const Command = Schema.Union([
@@ -19,6 +20,8 @@ const Command = Schema.Union([
   Schema.TaggedStruct("Play", { sound: Sound, volume: Volume }),
   Schema.TaggedStruct("Stop", {}),
   Schema.TaggedStruct("Clock", {}),
+  /** The path that a person would pick in the file window, which no script can drive. */
+  Schema.TaggedStruct("AddSound", { file: Schema.String }),
   Schema.TaggedStruct("Report", { date: LocalDate }),
   Schema.TaggedStruct("CountSnapshots", {}),
   Schema.TaggedStruct("ReadTray", {}),
@@ -66,7 +69,7 @@ const encodeReply = Schema.encodeSync(SmokeReply);
 
 const reply = (answer: SmokeReply) => Effect.sync(() => process.send?.(encodeReply(answer)));
 
-type EngineServices = BellEngine | LocalClock | RingRecord;
+type EngineServices = BellEngine | LocalClock | RingRecord | Screen;
 
 type HookOptions<E> = {
   readonly engine: Effect.Effect<Context.Context<EngineServices>, E>;
@@ -117,6 +120,10 @@ export const answerSmokeChecks = Effect.fn("answerSmokeChecks")(function* <
         yield* reply("Ready");
         yield* command._tag === "Ready" ? Effect.never : sound.play(command.volume);
         return "Rang";
+      }
+      case "AddSound": {
+        const add = Effect.flatMap(Screen, ({ sounds }) => sounds.add(command.file));
+        return `Added ${yield* Effect.provideContext(add, yield* engine)}`;
       }
       case "CountSnapshots": {
         const { count } = yield* Metric.value(snapshotsTaken);
