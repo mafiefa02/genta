@@ -154,7 +154,7 @@ layer(Host, { buildPerTest: true })("App", (it) => {
 
   describe("a bell that did not ring", () => {
     it.effect.each([
-      { problem: null, words: "Bel 10.00 terlewat. Genta tidak berjalan saat itu." },
+      { problem: null, words: "Bel 10.00 terlewat. Komputer atau Genta tidak siap saat itu." },
       {
         problem: "no-speaker",
         words: "Bel 10.00 terlewat. Pengeras suara tidak ditemukan saat itu.",

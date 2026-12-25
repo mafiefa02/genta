@@ -33,7 +33,7 @@ const WHY = {
 const why = ({ status, problem }: BellOfToday) => {
   if (problem !== null) return WHY[problem];
   return status === "missed"
-    ? "Genta tidak berjalan saat itu."
+    ? "Komputer atau Genta tidak siap saat itu."
     : "Suaranya tidak terdengar sampai selesai.";
 };
 
