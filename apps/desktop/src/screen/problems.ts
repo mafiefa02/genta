@@ -128,9 +128,25 @@ export const NO_BELLS: Complaint = {
   detail: "Data bel tidak dapat dibuka, sehingga tidak ada bel yang akan berbunyi.",
 };
 
+// Nothing is wrong here, and the user wanted it so. `now.ts` of the screen says the same.
+export const MUTED_TODAY = "Disenyapkan hari ini";
+export const VOLUME_ZERO = "Volume 0, bel senyap";
+
+/** Why no scheduled bell sounds, when the user chose that. Like the screen, it names the volume first. */
+export const aboutSilence = ({ muted, volume }: Pick<Snapshot, "muted" | "volume">) =>
+  volume === 0 ? VOLUME_ZERO : muted ? MUTED_TODAY : null;
+
+/** What the tray shows. `icon` is also the name of the picture. */
+export type TrayState =
+  | { readonly icon: "working" }
+  | { readonly icon: "silent"; readonly why: string }
+  | { readonly icon: "wrong"; readonly trouble: Complaint };
+
 /** What the tray icon says on hover. Windows cuts it after 127 characters. */
-export const tooltipOf = (trouble: Complaint | null) =>
-  trouble === null
-    ? "Genta"
-    : // A title is a headline, so some have no full stop.
-      `Genta\n${trouble.title.replace(/\.?$/, ".")} ${trouble.detail}`;
+export const tooltipOf = (state: TrayState) => {
+  if (state.icon === "working") return "Genta";
+  if (state.icon === "silent") return `Genta\n${state.why}`;
+  const { title, detail } = state.trouble;
+  // A title is a headline, so some have no full stop.
+  return `Genta\n${title.replace(/\.?$/, ".")} ${detail}`;
+};

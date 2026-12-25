@@ -70,7 +70,7 @@ const main = Effect.gen(function* () {
   Electron.app.on("second-instance", (_event, argv) => {
     if (!argv.includes(START_IN_TRAY)) open();
   });
-  const { tray, menu, showTrouble, readTooltip } = yield* makeTray({
+  const { tray, menu, show, readTooltip } = yield* makeTray({
     hardwareAcceleration,
     open,
     onToggleAcceleration: (item) => void run(toggleHardwareAcceleration(settingsFile, item)),
@@ -81,11 +81,9 @@ const main = Effect.gen(function* () {
     onFailure: (reason) => void run(Effect.logError("The system refused a notification.", reason)),
   });
   if (Exit.isSuccess(engine)) {
-    yield* Effect.forkScoped(
-      Effect.provideContext(watchTroubles({ warn, show: showTrouble }), engine.value),
-    );
+    yield* Effect.forkScoped(Effect.provideContext(watchTroubles({ warn, show }), engine.value));
   } else {
-    showTrouble(NO_BELLS);
+    show({ icon: "wrong", trouble: NO_BELLS });
   }
   if (Exit.isFailure(engine) || !process.argv.includes(START_IN_TRAY)) open();
   yield* answerSmokeChecks({ engine, tray, menu, readTooltip, notifications: shown });

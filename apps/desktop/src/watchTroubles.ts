@@ -9,9 +9,11 @@ import {
   aboutBells,
   aboutFailing,
   aboutRetry,
+  aboutSilence,
   aboutSpeaker,
   type Complaint,
   isLost,
+  type TrayState,
   UNREADABLE,
 } from "./screen/problems.ts";
 import { bellOf } from "./screen/screen.ts";
@@ -34,8 +36,8 @@ const hasRungSince = (rings: Rings) => {
 type Outlets = {
   /** Shows a notification. The result takes it away, for when it is not true any more. */
   readonly warn: (warning: Complaint) => () => void;
-  /** Shows what is wrong now, or that nothing is. It is called only when that changes. */
-  readonly show: (trouble: Complaint | null) => void;
+  /** Shows how Genta is now. It is called only when that changes, and Genta starts as working. */
+  readonly show: (state: TrayState) => void;
 };
 
 /**
@@ -47,14 +49,20 @@ export const watchTroubles = Effect.fn("watchTroubles")(function* ({ warn, show 
   const record = yield* RingRecord;
 
   const read = Effect.gen(function* () {
-    const { minute, today, next, volume } = yield* record.overview;
+    const { minute, today, next, muted, volume } = yield* record.overview;
     // The last bell of a day is lost only when the next day has begun.
     const before = addMinutes(minute, -1);
     const lastNight =
       dateOf(before) === dateOf(minute)
         ? []
         : (yield* record.day(dateOf(before))).rings.filter((ring) => ring.minute === before);
-    return { minute, rings: today.rings, lastNight, next: volume > 0 ? next : null };
+    return {
+      minute,
+      rings: today.rings,
+      lastNight,
+      next: volume > 0 ? next : null,
+      silence: aboutSilence({ muted, volume }),
+    };
   }).pipe(
     // The usual transaction of the database asks for the right to write.
     Effect.provideService(SqlClient.BeginTransaction, "BEGIN"),
@@ -91,18 +99,18 @@ export const watchTroubles = Effect.fn("watchTroubles")(function* ({ warn, show 
     shown = { about, takeAway: warn(warning) };
   };
 
-  let showing: Complaint | null = null;
-  const showOnce = (trouble: Complaint | null) => {
-    if (Equal.equals(trouble, showing)) return;
-    showing = trouble;
-    show(trouble);
+  let showing: TrayState = { icon: "working" };
+  const showOnce = (state: TrayState) => {
+    if (Equal.equals(state, showing)) return;
+    showing = state;
+    show(state);
   };
 
   let failedLooks = 0;
   const showFailure = (failure: Complaint) => {
     failedLooks += 1;
     if (failedLooks >= LOOKS_UNTIL_LASTING) warnWhile("Genta", failure);
-    showOnce(failure);
+    showOnce({ icon: "wrong", trouble: failure });
   };
 
   const look = Effect.gen(function* () {
@@ -113,7 +121,7 @@ export const watchTroubles = Effect.fn("watchTroubles")(function* ({ warn, show 
     if (health._tag === "Failing") return showFailure(aboutFailing(health.since));
     failedLooks = 0;
 
-    const { minute, rings, next } = bells;
+    const { minute, rings, next, silence } = bells;
     const today = rings.map(bellOf);
     if ((yield* engine.knownSpeaker) === "absent") {
       const isDue = next !== null && next.minute <= addMinutes(minute, 1);
@@ -125,10 +133,12 @@ export const watchTroubles = Effect.fn("watchTroubles")(function* ({ warn, show 
       } else if (shown?.about !== next?.minute) {
         takeAway();
       }
-      return showOnce(trouble);
+      return showOnce({ icon: "wrong", trouble });
     }
     takeAway();
-    return showOnce(aboutRetry(today) ?? (hasRungSince(rings) ? null : aboutBells(today)));
+    const trouble = aboutRetry(today) ?? (hasRungSince(rings) ? null : aboutBells(today));
+    if (trouble !== null) return showOnce({ icon: "wrong", trouble });
+    return showOnce(silence === null ? { icon: "working" } : { icon: "silent", why: silence });
   });
 
   return yield* Effect.forever(Effect.andThen(look, Effect.sleep(LOOK_AGAIN_AFTER)));

@@ -9,7 +9,7 @@ import { BellEngine } from "./bells/bellEngine.ts";
 import { RingRecord } from "./bells/ringRecord.ts";
 import { Volume } from "./bells/soundPlayer.ts";
 import { bell, JAKARTA, makeComputer, MONDAY, publish, TUESDAY } from "./computer.testkit.ts";
-import type { Complaint } from "./screen/problems.ts";
+import { type Complaint, tooltipOf, type TrayState } from "./screen/problems.ts";
 import { watchTroubles } from "./watchTroubles.ts";
 
 const read = ({ title, detail }: Complaint) => `${title} | ${detail}`;
@@ -27,6 +27,8 @@ const makeWatched = Effect.fnUntraced(function* (wallClock: string) {
     /** The notifications that nobody took away. */
     kept: new Set<string>(),
     tray: null as string | null,
+    icon: "working" as TrayState["icon"],
+    tooltip: "Genta",
   };
   const watch = watchTroubles({
     warn: (warning) => {
@@ -35,8 +37,10 @@ const makeWatched = Effect.fnUntraced(function* (wallClock: string) {
       seen.kept.add(text);
       return () => seen.kept.delete(text);
     },
-    show: (trouble) => {
-      seen.tray = trouble && read(trouble);
+    show: (state) => {
+      seen.tray = state.icon === "wrong" ? read(state.trouble) : null;
+      seen.icon = state.icon;
+      seen.tooltip = tooltipOf(state);
     },
   });
   const watched = <A, E, R>(use: Effect.Effect<A, E, R>) =>
@@ -192,6 +196,82 @@ layer(NodeServices.layer)("watchTroubles", (it) => {
         );
         assert.deepStrictEqual(seen.warnings, []);
         assert.isNull(seen.tray);
+      }).pipe(runWatched);
+    }),
+  );
+
+  it.effect("shows a muted day until midnight, without a warning or a look for the speaker", () =>
+    Effect.gen(function* () {
+      const { computer, seen, runWatched, setWallClock } = yield* makeWatched(`${MONDAY} 06:43`);
+      yield* Effect.gen(function* () {
+        yield* publish({ monday: [bell("06:45")], tuesday: [bell("06:45")] });
+        yield* TestClock.adjust("10 seconds");
+        assert.strictEqual(seen.icon, "working");
+        yield* (yield* BellEngine).setMuted(true);
+        yield* TestClock.adjust("10 minutes");
+        assert.strictEqual(seen.icon, "silent");
+        assert.strictEqual(seen.tooltip, "Genta\nDisenyapkan hari ini");
+
+        yield* setWallClock(`${MONDAY} 23:59`);
+        yield* TestClock.adjust("50 seconds");
+        assert.strictEqual(seen.icon, "silent");
+        yield* TestClock.adjust("15 seconds");
+        assert.strictEqual(seen.icon, "working");
+        assert.strictEqual(seen.tooltip, "Genta");
+        assert.deepStrictEqual(seen.warnings, []);
+        assert.deepStrictEqual(computer.warmed, []);
+        assert.strictEqual(computer.mostOpenWindows, 0);
+      }).pipe(runWatched);
+    }),
+  );
+
+  it.effect("shows volume 0 until it is raised, and a failing Genta above it", () =>
+    Effect.gen(function* () {
+      const { seen, runWatched } = yield* makeWatched(`${MONDAY} 06:00`);
+      yield* Effect.gen(function* () {
+        const sql = yield* SqlClient.SqlClient;
+        const record = yield* RingRecord;
+        yield* publish(ONE_BELL);
+        yield* record.setVolume(Volume.make(0));
+        yield* TestClock.adjust("10 seconds");
+        assert.strictEqual(seen.icon, "silent");
+        assert.strictEqual(seen.tooltip, "Genta\nVolume 0, bel senyap");
+        yield* (yield* BellEngine).setMuted(true);
+        yield* TestClock.adjust("10 seconds");
+        // The screen names the volume first too.
+        assert.strictEqual(seen.tooltip, "Genta\nVolume 0, bel senyap");
+        assert.deepStrictEqual(seen.warnings, []);
+
+        yield* sql`
+          CREATE TRIGGER disk_full BEFORE UPDATE ON engine
+          BEGIN SELECT RAISE(FAIL, 'disk full'); END`;
+        yield* TestClock.adjust("70 seconds");
+        assert.strictEqual(seen.icon, "wrong");
+        assert.include(seen.tooltip, "Genta bermasalah");
+        yield* sql`DROP TRIGGER disk_full`;
+        yield* TestClock.adjust("10 seconds");
+        assert.strictEqual(seen.icon, "silent");
+
+        yield* (yield* BellEngine).setMuted(false);
+        yield* record.setVolume(Volume.make(60));
+        yield* TestClock.adjust("10 seconds");
+        assert.strictEqual(seen.icon, "working");
+        assert.strictEqual(seen.tooltip, "Genta");
+      }).pipe(runWatched);
+    }),
+  );
+
+  it.effect("keeps showing a lost bell on a day that the user then mutes", () =>
+    Effect.gen(function* () {
+      const { computer, seen, runWatched } = yield* makeWatched(`${MONDAY} 06:44`);
+      computer.speaker = false;
+      yield* Effect.gen(function* () {
+        yield* publish(ONE_BELL);
+        yield* TestClock.adjust("3 minutes");
+        yield* (yield* BellEngine).setMuted(true);
+        yield* TestClock.adjust("10 seconds");
+        assert.strictEqual(seen.icon, "wrong");
+        assert.strictEqual(seen.tray, MISSED);
       }).pipe(runWatched);
     }),
   );
