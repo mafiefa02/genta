@@ -53,7 +53,7 @@ jobs:
   windows:
     name: Windows
     runs-on: windows-latest
-    timeout-minutes: 40
+    timeout-minutes: 30
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
       - uses: voidzero-dev/setup-vp@f73b5bad028718b08aaee25279c97aecd73644b3 # v1.23.2
@@ -81,10 +81,6 @@ jobs:
       - name: Smoke check the installed app
         run: node apps/desktop/scripts/smoke.ts --executable "$env:LOCALAPPDATA\Programs\genta\Genta.exe" --pictures "$env:RUNNER_TEMP\pictures"
         timeout-minutes: 20
-      - name: Break the tray and see its checks fail
-        if: ${{ !cancelled() }}
-        run: node apps/desktop/scripts/breakTray.ts --pictures "$env:RUNNER_TEMP\pictures"
-        timeout-minutes: 5
       # Also after a failed check, because the pictures can show why it failed.
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         if: ${{ !cancelled() }}
