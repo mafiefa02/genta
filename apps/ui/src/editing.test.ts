@@ -129,9 +129,66 @@ describe("weekOf", () => {
 });
 
 describe("setTime", () => {
-  it("keeps the old time when it cannot read the typed one", () => {
+  it("keeps the old time and the typed text when it cannot read the text", () => {
     const start = Editing.start(LIVE, "friday");
-    assert.deepStrictEqual(Editing.setTime(start, rowNamed(start, "Senam pagi").id, "25"), start);
+    const { id } = rowNamed(start, "Senam pagi");
+    const typo = Editing.setTime(start, id, "25");
+    assert.deepStrictEqual(Editing.weekOf(typo), LIVE);
+    assert.strictEqual(rowNamed(typo, "Senam pagi").mistyped, "25");
+    assert.strictEqual(Editing.withoutTime(typo)?.id, id);
+    assert.deepStrictEqual(Editing.setTime(typo, id, "7.15"), start);
+  });
+
+  it("does not take the time away from a bell when the user empties the field", () => {
+    const start = Editing.start(LIVE, "friday");
+    const emptied = Editing.setTime(start, rowNamed(start, "Senam pagi").id, "");
+    assert.deepStrictEqual(Editing.weekOf(emptied), LIVE);
+    assert.isDefined(Editing.withoutTime(emptied));
+  });
+
+  it("saves no guess that the user replaced with something unreadable", () => {
+    const { editing, id } = Editing.add(Editing.start(LIVE, "monday"));
+    const typo = Editing.setName(Editing.setTime(editing, id, "25"), id, "Baru");
+    assert.deepStrictEqual(Editing.weekOf(typo), LIVE);
+    assert.strictEqual(Editing.withoutTime(typo)?.id, id);
+    const emptied = Editing.setTime(editing, id, "");
+    assert.isUndefined(Editing.withoutTime(emptied));
+  });
+});
+
+const lost = (editing: Editing.Editing) => Editing.losses(editing, LIVE);
+
+describe("losses", () => {
+  it("counts no day whose own bells the user edits", () => {
+    const start = Editing.start(LIVE, "monday");
+    const renamed = Editing.setName(start, rowNamed(start, "Mulai").id, "Masuk");
+    assert.deepStrictEqual(lost(renamed), { isEmpty: false, days: [] });
+  });
+
+  it("finds a day with other bells that the user adds, but not an empty one", () => {
+    const start = Editing.start(LIVE, "monday");
+    const added = Editing.toggleDay(Editing.toggleDay(start, "friday"), "saturday");
+    assert.deepStrictEqual(lost(added), { isEmpty: false, days: ["friday"] });
+  });
+
+  it("finds every day that a cleared list empties", () => {
+    const cleared = Editing.clear(Editing.start(LIVE, "monday"));
+    assert.deepStrictEqual(lost(cleared), {
+      isEmpty: true,
+      days: ["monday", "tuesday", "wednesday"],
+    });
+    assert.deepStrictEqual(lost(Editing.clear(Editing.start(LIVE, "sunday"))).days, []);
+  });
+
+  it("still knows them after the user closed the window", () => {
+    const again = (editing: Editing.Editing) =>
+      lost(Editing.resume(LIVE, Editing.weekOf(editing))).days;
+    const start = Editing.start(LIVE, "monday");
+    const copied = Editing.toggleDay(start, "friday");
+    assert.deepStrictEqual(again(copied), ["friday"]);
+    const renamed = Editing.setName(copied, rowNamed(copied, "Mulai").id, "Masuk");
+    assert.deepStrictEqual(again(renamed), ["monday", "tuesday", "wednesday", "friday"]);
+    assert.deepStrictEqual(again(Editing.setName(start, rowNamed(start, "Mulai").id, "Masuk")), []);
   });
 });
 

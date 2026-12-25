@@ -11,7 +11,7 @@ import { Ask, Failure } from "./ask.ts";
 import { aboutFailure } from "./complaints.ts";
 import * as Editing from "./editing.ts";
 import { Alert, Button, Footer, Icon } from "./parts.ts";
-import { DAY, showTime, WEEKDAYS } from "./words.ts";
+import { DAY, daysOf, showTime, WEEKDAYS } from "./words.ts";
 
 const Field = Schema.Struct({ id: Schema.Int, field: Schema.Literals(["time", "name"]) });
 type Field = typeof Field.Type;
@@ -101,9 +101,10 @@ const save = (before: Editing.Editing, after: Editing.Editing) => {
     : [ask([{ _tag: "SaveDraft", week }], null)];
 };
 
+const timeOf = ({ time }: Editing.Row) => (time === null ? "" : showTime(time));
+
 const textOf = (row: Editing.Row, field: Field["field"]) => {
-  if (field === "name") return row.name;
-  return row.time === null ? "" : showTime(row.time);
+  return field === "name" ? row.name : (row.mistyped ?? timeOf(row));
 };
 
 /** Takes over the text of the field that the user leaves. */
@@ -160,7 +161,8 @@ const update = EditorDef.update({
     const row = next.editing.rows[index];
     if (row === undefined) return $.model;
     const saved = $.set(next).run(...save($.model.editing, next.editing));
-    if (row.time === null) return saved.run(...enterField({ id, field: "time" }));
+    if (row.time === null || row.mistyped !== null)
+      return saved.run(...enterField({ id, field: "time" }));
     if (field === "time") return saved.run(...enterField({ id, field: "name" }));
     if (Editing.isBlank(row)) {
       return saved.evolve({ editing: Editing.remove(next.editing, id) }).run(focus(AddButton));
@@ -220,13 +222,13 @@ const update = EditorDef.update({
 });
 
 const field =
-  "h-control-field min-w-0 scroll-m-1.5 rounded-md border bg-transparent text-ellipsis placeholder:text-faint";
+  "h-control-field min-w-0 scroll-m-1.5 rounded-md border bg-transparent text-ellipsis placeholder:text-muted-foreground";
+const quietBorder = "border-input hover:border-(--neutral-8)";
 
-const bellRow = EditorDef.fragment((h, model: EditorModel, row: Editing.Row) => {
+const bellRow = EditorDef.fragment((h, model: EditorModel, row: Editing.Row, isWrong: boolean) => {
   const { typing } = model;
   const { id, name } = row;
   const isTyping = (which: Field["field"]) => typing?.id === id && typing.field === which;
-  const needsTime = model.needsTime === id;
   const input = (which: Field["field"], ref: typeof TimeField) =>
     h.input
       .ref(ref.at(id))
@@ -252,30 +254,22 @@ const bellRow = EditorDef.fragment((h, model: EditorModel, row: Editing.Row) => 
           placeholder: "07.00",
           inputmode: "decimal",
           "aria-label": `Jam ${name || "bel baru"}`,
-          "aria-invalid": needsTime ? "true" : undefined,
-          "aria-describedby": needsTime ? "editor-note" : undefined,
+          "aria-invalid": isWrong ? "true" : undefined,
+          "aria-describedby": isWrong ? "editor-note" : undefined,
         })
-        .class(
-          field,
-          "text-center",
-          needsTime ? "border-alarm" : "border-input hover:border-(--neutral-8)",
-          Editing.isBlank(row) && !isTyping("time") && "text-faint",
-        )
+        .class(field, "text-center", isWrong ? "border-alarm" : quietBorder)
         // A first click selects the whole time, so typing replaces it. A second one moves the caret.
         .on("mousedown", () => (isTyping("time") ? undefined : EditorMessage.PressedTime({ id })), {
           preventDefault: true,
         }),
       input("name", NameField)
-        .attrs({ placeholder: "Nama bel", "aria-label": `Nama bel ${textOf(row, "time")}`.trim() })
-        .class(
-          field,
-          "border-transparent px-2 placeholder-shown:border-input hover:border-(--neutral-8) focus:border-input",
-        ),
+        .attrs({ placeholder: "Nama bel", "aria-label": `Nama bel ${timeOf(row)}`.trim() })
+        .class(field, "px-2", quietBorder),
       h.button
         .ref(RemoveButton.at(id))
         .attrs({
           type: "button",
-          "aria-label": `Hapus ${name || "bel"} ${textOf(row, "time")}`.trim(),
+          "aria-label": `Hapus ${name || "bel"} ${timeOf(row)}`.trim(),
         })
         .class(
           "hit grid size-7 cursor-pointer place-items-center rounded-md text-faint hover:bg-accent hover:text-foreground",
@@ -310,26 +304,52 @@ const dayPicker = EditorDef.fragment((h, days: ReadonlyArray<Weekday>) =>
   ),
 );
 
-const footer = EditorDef.fragment((h, model: EditorModel) => {
-  const { editing } = model;
-  const late = editing.rows.find((row) => row.id === model.needsTime);
-  const isFirst = WEEKDAYS.every((day) => h.props.live[day].length === 0);
+/**
+ * The list as if the user had left the field, so that the bar at the bottom answers every key. A
+ * half-typed time is no mistake yet, but a mistake is over as soon as the text reads as a time.
+ */
+const settle = (model: EditorModel) => {
+  const { editing, needsTime } = commit(model);
+  const wasMistyped = (id: number) =>
+    model.editing.rows.some((row) => row.id === id && row.mistyped !== null);
+  const mistyped = editing.rows
+    .filter((row) => row.mistyped !== null && wasMistyped(row.id))
+    .map(({ id }) => id);
+  return { editing, needsTime, mistyped };
+};
+type Settled = ReturnType<typeof settle>;
+
+const footer = EditorDef.fragment((h, model: EditorModel, settled: Settled) => {
+  const { editing, needsTime, mistyped } = settled;
+  const { live } = h.props;
+  const late = editing.rows.find((row) => row.id === needsTime);
+  const isFirst = WEEKDAYS.every((day) => live[day].length === 0);
   const isEmpty = isFirst && !Editing.hasBells(editing);
+  const isChanged = Editing.isChanged(editing, live);
   const note = () => {
+    if (mistyped.length > 0) return Alert(h).children("Tulis jam seperti 07.30.");
     if (late !== undefined) return Alert(h).children(`Isi jam untuk “${late.name}”.`);
     if (model.failure !== null) return Alert(h).children(aboutFailure(model.failure));
     if (isEmpty) return null;
     if (editing.days.length === 0) return h.p("Pilih hari untuk bel ini.");
-    return h.p
-      .class("text-muted-foreground")
-      .children(isFirst ? "Belum berlaku." : "Belum berlaku. Bel hari ini tidak berubah.");
+    if (!isChanged) return h.p.class("text-muted-foreground").children("Belum ada perubahan.");
+    const lost = Editing.losses(editing, live);
+    if (lost.days.length > 0) {
+      const days = daysOf(lost.days);
+      return h.p(
+        lost.isEmpty
+          ? `Semua bel ${days} akan dihapus.`
+          : `Bel ${days} akan diganti dengan daftar ini.`,
+      );
+    }
+    return h.p(isFirst ? "Belum berlaku." : "Belum berlaku. Jadwal lama masih dipakai.");
   };
   return Footer(h, {
     note: h.div.id("editor-note").children(note()),
     buttons: [
       Button(h, "quiet").on("click", EditorMessage.ClickedCancel()).children("Batal"),
       Button(h, "primary")
-        .disabled(isEmpty || editing.days.length === 0)
+        .disabled(isEmpty || editing.days.length === 0 || !isChanged)
         .on("click", EditorMessage.ClickedApply())
         .children("Berlakukan"),
     ],
@@ -358,6 +378,9 @@ export const Editor = EditorDef.make({
   view: (h, model) => {
     const { rows, cleared } = model.editing;
     const canClear = Editing.hasBells(model.editing);
+    const settled = settle(model);
+    const isWrong = ({ id }: Editing.Row) =>
+      settled.needsTime === id || settled.mistyped.includes(id);
     return h.section
       .ref(Panel)
       .attrs({ "aria-label": "Ubah bel", tabindex: "-1" })
@@ -371,7 +394,7 @@ export const Editor = EditorDef.make({
           : h.ul
               .attr("aria-label", "Bel")
               .class("min-h-0 flex-1 overflow-y-auto pt-1 pr-5 pb-1 pl-7")
-              .children(rows.map((row) => bellRow(h, model, row))),
+              .children(rows.map((row) => bellRow(h, model, row, isWrong(row)))),
         h.div.class("mb-2 flex h-10 shrink-0 items-center gap-2 pr-5 pl-7").children(
           h.button
             .ref(AddButton)
@@ -381,14 +404,17 @@ export const Editor = EditorDef.make({
             )
             .on("click", EditorMessage.ClickedAdd())
             .children(Icon(h, "plus", "size-3.5"), "Tambah bel"),
-          h.kbd.class("font-sans text-xs text-faint").attr("aria-hidden", "true").children("Enter"),
+          h.kbd
+            .class("font-sans text-xs text-muted-foreground")
+            .attr("aria-hidden", "true")
+            .children("Enter"),
           (canClear || cleared !== null) &&
             Button(h, "quiet")
               .class("-mr-2 ml-auto")
               .on("click", canClear ? EditorMessage.ClickedClear() : EditorMessage.ClickedRestore())
               .children(canClear ? "Hapus semua" : "Urungkan"),
         ),
-        footer(h, model),
+        footer(h, model, settled),
       );
   },
 });

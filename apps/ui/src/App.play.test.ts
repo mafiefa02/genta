@@ -344,7 +344,84 @@ layer(Host, { buildPerTest: true })("App", (it) => {
         const play = yield* edit();
         yield* play.expect(Locator.attr("aria-pressed", "true")).toHaveCount(3);
         yield* play.expect(button("Senin")).toHaveAttribute("aria-pressed", "false");
-        yield* play.expect(Locator.text(/Bel hari ini tidak berubah/)).toExist();
+        yield* play.expect(Locator.text("Belum ada perubahan.")).toExist();
+        yield* play.expect(button("Berlakukan")).toBeDisabled();
+      }),
+    );
+
+    it.effect("says that the old bells stay until the user applies the change", () =>
+      Effect.gen(function* () {
+        const play = yield* edit();
+        const waiting = Locator.text("Belum berlaku. Jadwal lama masih dipakai.");
+        yield* play.focus(field("Nama bel 16.30"));
+        yield* play.type(field("Nama bel 16.30"), "Pulang");
+        // The button must be ready before the click on it ends the edit.
+        yield* play.expect(waiting).toExist();
+        yield* play.expect(button("Berlakukan")).toBeEnabled();
+        yield* play.type(field("Nama bel 16.30"), "Selesai");
+        yield* play.blur(field("Nama bel 16.30"));
+        yield* play.expect(waiting).toBeAbsent();
+        yield* play.expect(button("Berlakukan")).toBeDisabled();
+      }),
+    );
+
+    it.effect("names the day whose bells the list replaces", () =>
+      Effect.gen(function* () {
+        const play = yield* edit();
+        yield* play.click(button("Jumat"));
+        const warning = Locator.text("Bel Jumat akan diganti dengan daftar ini.");
+        yield* play.expect(warning).toExist();
+        yield* play.click(button("Jumat"));
+        yield* play.expect(warning).toBeAbsent();
+        yield* play.click(button("Sabtu"));
+        yield* play.expect(Locator.text("Belum berlaku. Jadwal lama masih dipakai.")).toExist();
+      }),
+    );
+
+    it.effect("names the days that a cleared list empties", () =>
+      Effect.gen(function* () {
+        const play = yield* edit();
+        yield* play.click(button("Hapus semua"));
+        yield* play.expect(Locator.text("Semua bel Selasa–Kamis akan dihapus.")).toExist();
+        yield* play.click(button("Urungkan"));
+        yield* play.expect(Locator.text("Belum ada perubahan.")).toExist();
+      }),
+    );
+
+    it.effect("keeps a time that it cannot read, and says how to write one", () =>
+      Effect.gen(function* () {
+        const play = yield* edit();
+        const time = field("Jam Selesai");
+        yield* play.focus(time);
+        yield* play.type(time, "25.00");
+        yield* play.expect(alert).toBeAbsent();
+        yield* play.blur(time);
+        yield* play.expect(alert).toHaveText("Tulis jam seperti 07.30.");
+        yield* play.expect(time).toHaveValue("25.00");
+        yield* play.expect(time).toHaveAttribute("aria-invalid", "true");
+        yield* play.expect(time).toHaveAttribute("aria-describedby", "editor-note");
+        yield* play.click(button("Berlakukan"));
+        yield* play.expect(time).toBeFocused();
+        assert.deepStrictEqual(play.sent(), []);
+        yield* play.type(time, "16.4");
+        yield* play.expect(alert).toHaveText("Tulis jam seperti 07.30.");
+        yield* play.type(time, "16.45");
+        yield* play.expect(alert).toBeAbsent();
+        yield* play.blur(time);
+        yield* play.expect(time).toHaveValue("16.45");
+        assert.strictEqual(play.drafts("tuesday").at(-1)?.at(-1), "16:45 Selesai");
+      }),
+    );
+
+    it.effect("stays in the time field when Enter leaves a time that it cannot read", () =>
+      Effect.gen(function* () {
+        const play = yield* edit();
+        yield* play.focus(field("Jam Selesai"));
+        yield* play.type(field("Jam Selesai"), "7.5");
+        yield* play.press("Enter");
+        yield* play.expect(field("Jam Selesai")).toBeFocused();
+        yield* play.expect(field("Jam Selesai")).toHaveValue("7.5");
+        yield* play.expect(alert).toHaveText("Tulis jam seperti 07.30.");
       }),
     );
 
