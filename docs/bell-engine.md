@@ -37,7 +37,7 @@ A `waiting` ring whose minute has passed was **missed**. Genta works that out fr
 A bell may ring only while the clock shows its minute. A 06:45 bell can start at 06:45:59, and it cannot start at 06:46.
 
 - One minute covers the delays that Genta recovers from by itself: a restart, a speaker that reconnects, and a small clock correction.
-- A later bell tells the school the wrong time, and that is worse than silence. Staff see that the bell was missed and can ring it by hand.
+- A later bell tells everyone the wrong time, and that is worse than silence. The screen shows that the bell was missed, and the user can ring it by hand.
 
 ## The loop
 
@@ -104,7 +104,7 @@ When a look finds that no bell is being rung, every `ringing` ring becomes `inte
 - Genta sets aside one old position only. When the clock jumps by more than 31 days twice, such as from 2026 to 2009 and then to 1999, the position in 2026 is lost. A jump from 2009 to 2099 uses it up too, because it passes 2026. After the return to 2026, the record can then show missed bells for minutes that had no bell at the time, or lack bells that were missed while the clock was wrong.
 - Genta cannot tell a computer that was off for more than 31 days from a clock that jumped. So a long holiday can be the first of the two jumps. When the clock is set back after a holiday and a publish, days that are already recorded can show missed bells of the new week, at times that had no bell.
 - Some bells between the true position and a corrected clock are not recorded in three cases. The first is a computer that was off for more than 31 days and started with a wrong date. The second is a wrong date that is corrected in steps, when the first step is longer than 31 days and still lands far from the old position. The third is a computer on which Genta ran for more than 31 days under a wrong date far from the true one, when the clock is then corrected in steps of 31 days or less.
-- After a clock change and a publish, a bell that staff took out of the week can show as missed. A bell whose name or sound changed counts as another bell, so the old one can show as missed beside the new one.
+- After a clock change and a publish, a bell that the user took out of the week can show as missed. A bell whose name or sound changed counts as another bell, so the old one can show as missed beside the new one.
 - When the clock jumps by more than 31 days and returns within the minute of a bell that still waits, the bell is recorded as missed. It does not ring in the rest of that minute.
 - Genta sees the clock only when it looks. When the clock is set back and then forward again between two looks, Genta does not notice. A bell whose minute came back only in that time does not ring, and nothing new is recorded for it.
 - When a sound does not stop after Genta cut it, every later bell is missed until it does stop.
