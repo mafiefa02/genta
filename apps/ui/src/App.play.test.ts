@@ -99,6 +99,45 @@ layer(Host, { buildPerTest: true })("App", (it) => {
       }),
     );
 
+    it.effect("keeps the bells that were added after their time, and claims nothing of them", () =>
+      Effect.gen(function* () {
+        const play = yield* open(STATES.addedLate());
+        const times = Locator.all(play.root.container, HtmlLocator.role("listitem")).map((node) =>
+          Locator.textOf(node).slice(0, 5),
+        );
+        assert.deepStrictEqual(
+          times,
+          WEEK.tuesday.map(({ time }) => time.replace(":", ".")),
+        );
+        yield* play.expect(row("07.15")).toHaveText("07.15Persiapan");
+        yield* play.expect(row("07.15")).toHaveAttribute("class", /text-muted-foreground/);
+        yield* play.expect(row("10.00")).toHaveText("10.00Lanjut");
+        yield* play.expect(row("12.00")).toHaveText(/Berikutnya$/);
+        yield* play.expect(HtmlLocator.role("img", { name: "Berbunyi" })).toBeAbsent();
+        yield* play.expect(alert).toBeAbsent();
+      }),
+    );
+
+    it.effect("does not deny the bells of today when all were added after their time", () =>
+      Effect.gen(function* () {
+        const play = yield* open(STATES.addedAfterAll());
+        yield* play.expect(heading).toHaveText("Bel hari ini selesai");
+        yield* play.expect(row("16.30")).toHaveText("16.30Selesai");
+        yield* play.expect(Locator.text("Tidak ada bel pada hari Selasa.")).toBeAbsent();
+      }),
+    );
+
+    it.effect("shows a second equal bell that was added after the first one rang", () =>
+      Effect.gen(function* () {
+        const [first, ...rest] = WEEK.tuesday;
+        assert.isDefined(first);
+        const live = { ...WEEK, tuesday: [first, first, ...rest] };
+        const play = yield* open(makeFakeGenta(show({ live, today: happened({}) })));
+        yield* play.expect(row("07.15")).toHaveCount(2);
+        yield* play.expect(HtmlLocator.role("img", { name: "Berbunyi" })).toHaveCount(4);
+      }),
+    );
+
     it.effect("shows every status in words", () =>
       Effect.gen(function* () {
         const play = yield* open(STATES.statuses());

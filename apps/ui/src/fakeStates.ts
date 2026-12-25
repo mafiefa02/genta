@@ -41,6 +41,12 @@ export const EVENING = snapshotOf({ minute: LocalMinute.make("2027-01-19 17:00")
 const AFTERNOON = LocalMinute.make("2027-01-19 13:01");
 const NOON = LocalMinute.make("2027-01-19 12:00");
 
+/** The user added every bell of today at this minute, so those before it were never due. */
+const publishedAt = (minute: LocalMinute) => {
+  const { today } = snapshotOf({ minute });
+  return { minute, today: today.filter(({ status }) => status === "coming") };
+};
+
 const LONG_NAMES: Readonly<Record<string, string>> = {
   "12:00": "Istirahat makan siang dan salat berjamaah",
   "15:00": "Pertanggungjawabanpenyelenggaraankegiatan",
@@ -63,6 +69,8 @@ export const STATES = {
   normal: () => makeFakeGenta(shown()),
   none: () => makeFakeGenta(shown({ minute: LocalMinute.make("2027-01-23 11:48") })),
   done: () => makeFakeGenta(shown({ minute: EVENING.minute })),
+  addedLate: () => makeFakeGenta(shown(publishedAt(NORMAL.minute))),
+  addedAfterAll: () => makeFakeGenta(shown(publishedAt(EVENING.minute))),
   missed: () => makeFakeGenta(shown({ today: happened({ "10:00": { status: "missed" } }) })),
   missedLast: () =>
     makeFakeGenta(

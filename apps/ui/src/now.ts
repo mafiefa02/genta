@@ -15,7 +15,7 @@ import {
 } from "./complaints.ts";
 import { AppDef, AppMessage, type AppModel, Volume } from "./definition.ts";
 import { Alert, Button, Icon } from "./parts.ts";
-import { countdown, dateOf, dayAndTime, showTime, timeOf, WEEKDAYS } from "./words.ts";
+import { countdown, dateOf, dayAndTime, showTime, timeOf, weekday, WEEKDAYS } from "./words.ts";
 
 const sentences = (...parts: ReadonlyArray<string | null>) =>
   parts.filter((each) => each !== null).join(" ");
@@ -90,8 +90,9 @@ const headline = (snapshot: Snapshot) => {
       isOver: false,
     };
   }
+  const hasBells = today.length > 0 || live[weekday(minute)].length > 0;
   return {
-    title: today.length > 0 ? "Bel hari\u00a0ini selesai" : "Tidak ada bel hari ini",
+    title: hasBells ? "Bel hari\u00a0ini selesai" : "Tidak ada bel hari ini",
     detail: later && `Berikutnya ${later}.`,
     isOver: true,
   };

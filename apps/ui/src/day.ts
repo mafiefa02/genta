@@ -1,5 +1,7 @@
 import { dateOf as localDateOf, type Weekday } from "@genta/desktop/bells/localTime";
 import type { Snapshot } from "@genta/desktop/screen/contract";
+import * as Arr from "effect/Array";
+import * as Order from "effect/Order";
 import * as Html from "effect/ui/html/Html";
 
 import { aboutFailure } from "./complaints.ts";
@@ -87,6 +89,20 @@ const row = AppDef.fragment(
   },
 );
 
+const UNTOUCHED: Status = { tone: "past", words: null };
+
+/** The bells that `today` leaves out, because the user added them after their minute. */
+const neverDue = ({ live, minute, today }: Snapshot) => {
+  const known = [...today];
+  return live[weekday(minute)].filter((bell) => {
+    const index = known.findIndex(({ time, name }) => time === bell.time && name === bell.name);
+    if (index === -1) return true;
+    // Two bells of a minute can be equal, so one that has its bell leaves the list.
+    known.splice(index, 1);
+    return false;
+  });
+};
+
 const todayRows = AppDef.fragment((h, snapshot: Snapshot) => {
   const { today, next, minute } = snapshot;
   // The next bell can be a week ahead and still have the time and the name of one of today.
@@ -95,7 +111,13 @@ const todayRows = AppDef.fragment((h, snapshot: Snapshot) => {
     ({ status, time, name }) =>
       isToday && status === "coming" && next.minute.endsWith(time) && next.name === name,
   );
-  return today.map((bell) => row(h, bell, statusOf(bell, bell === nextBell, snapshot)));
+  const rows = [
+    ...today.map((bell) => ({ bell, status: statusOf(bell, bell === nextBell, snapshot) })),
+    ...neverDue(snapshot).map((bell) => ({ bell, status: UNTOUCHED })),
+  ];
+  return Arr.sortWith(rows, ({ bell }) => bell.time, Order.String).map(({ bell, status }) =>
+    row(h, bell, status),
+  );
 });
 
 const draftBar = AppDef.fragment((h, days: ReadonlyArray<Weekday>, failure: AppModel["failure"]) =>
