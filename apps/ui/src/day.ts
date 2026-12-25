@@ -111,8 +111,8 @@ const draftBar = AppDef.fragment((h, days: ReadonlyArray<Weekday>, failure: AppM
 
 export const START = "Tambahkan bel, lalu pilih harinya.";
 
-export const startButton = AppDef.fragment((h, { minute }: Snapshot) =>
-  Button(h, "primary")
+export const startButton = AppDef.fragment((h, { minute }: Snapshot, size?: "big") =>
+  Button(h, "primary", size)
     .on("click", AppMessage.ClickedAdd({ day: weekday(minute) }))
     .children(Icon(h, "plus"), "Tambah bel"),
 );

@@ -34,11 +34,21 @@ const KIND = {
     "bg-primary text-primary-foreground hover:bg-primary-hover disabled:bg-accent disabled:text-faint",
 };
 
-export const Button = <M>(h: Html.H<M>, kind: keyof typeof KIND = "plain") =>
+const SIZE = {
+  usual: "h-control-lg px-3",
+  big: "h-10 px-4.5 text-lg",
+};
+
+export const Button = <M>(
+  h: Html.H<M>,
+  kind: keyof typeof KIND = "plain",
+  size: keyof typeof SIZE = "usual",
+) =>
   h.button
     .attr("type", "button")
     .class(
-      "press hit inline-flex h-control-lg shrink-0 cursor-pointer items-center justify-center gap-1.75 rounded-md px-3 font-medium whitespace-nowrap disabled:pointer-events-none",
+      "press hit inline-flex shrink-0 cursor-pointer items-center justify-center gap-1.75 rounded-md font-medium whitespace-nowrap disabled:pointer-events-none",
+      SIZE[size],
       KIND[kind],
     );
 
