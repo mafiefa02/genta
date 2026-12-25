@@ -105,7 +105,7 @@ export class BellEngine extends Context.Service<
       const soundOut = (play: Effect.Effect<void, PlayerFailed>) =>
         Effect.suspend(() => {
           sounding = true;
-          return speaker.learnFrom(play);
+          return speaker.learnFromSound(play);
         }).pipe(
           Effect.ensuring(
             Effect.sync(() => {
@@ -258,7 +258,7 @@ export class BellEngine extends Context.Service<
         }),
         sounding: Effect.sync(() => sounding),
         ringNow,
-        speaker: Effect.suspend(() => speaker.ask({ mayLook: !sounding })),
+        speaker: Effect.suspend(() => speaker.ask({ sounding })),
         stop: FiberHandle.clear(turn),
       });
     }),

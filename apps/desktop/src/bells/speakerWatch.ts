@@ -54,6 +54,10 @@ export const watchSpeaker = Effect.fn("watchSpeaker")(function* (player: SoundPl
       Effect.tapError((error) => learn(SEEN[error._tag])),
     );
 
+  /** A sound that was cut had a speaker until then, so the answer starts to age only now. */
+  const learnFromSound = <A, E extends PlayerError, R>(sound: Effect.Effect<A, E, R>) =>
+    Effect.onInterrupt(learnFrom(sound), () => learn("present"));
+
   const warming = yield* FiberHandle.make();
   const warm = learnFrom(
     Effect.catchDefect(player.warm, (cause) =>
@@ -63,10 +67,13 @@ export const watchSpeaker = Effect.fn("watchSpeaker")(function* (player: SoundPl
 
   return {
     learnFrom,
+    learnFromSound,
     warm: FiberHandle.run(warming, warm),
     /** Answers at once with what Genta knows, and looks again in the background when that is old. */
-    ask: Effect.fnUntraced(function* ({ mayLook }: { readonly mayLook: boolean }) {
-      if (isDue && mayLook) yield* FiberHandle.run(warming, warm, { onlyIfMissing: true });
+    ask: Effect.fnUntraced(function* ({ sounding }: { readonly sounding: boolean }) {
+      // A sound that plays proves a speaker, however long ago Genta looked.
+      if (sounding) return "present";
+      if (isDue) yield* FiberHandle.run(warming, warm, { onlyIfMissing: true });
       return state;
     }),
   };

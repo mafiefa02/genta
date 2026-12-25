@@ -158,8 +158,8 @@ Genta has its own volume, from 0 to 100, on top of the volume of Windows. The da
 Only a page can ask Chromium for the list of speakers, so every look for the speaker opens a hidden window and closes it again. [speakerWatch.ts](../apps/desktop/src/bells/speakerWatch.ts) keeps the answer as `present`, `absent`, or `unknown`. It learns in two ways:
 
 - **From the bells.** The warm-up in the minute before a bell, every attempt to ready a sound, and the end of a sound all tell whether a speaker is there. These windows open anyway.
-- **On its own, while someone asks.** The engine answers `speaker` at once with what it knows. When that is old, it also looks in the background. A `present` is old after one minute. An `absent` or `unknown` is old after ten seconds, because someone may be connecting the speaker right now. It never looks while a sound plays.
+- **On its own, while someone asks.** The engine answers `speaker` at once with what it knows. When that is old, it also looks in the background. A `present` is old after one minute. An `absent` or `unknown` is old after ten seconds, because someone may be connecting the speaker right now. It never looks while a sound plays. The answer is `present` then, because a sound that plays proves a speaker.
 
-An answer that is one more minute older becomes `unknown`. Nobody asks while no window is open, so Genta in the tray looks only for its bells.
+An answer that is one more minute older becomes `unknown`. After a sound, the time counts from its end, also when the sound was cut. Nobody asks while no window is open, so Genta in the tray looks only for its bells.
 
 A look costs a window of about 22 MB for a moment. The first look after a start also starts Chromium's audio and video capture services. They take about 23 MB and stay until Genta quits. The first bell of the day starts them too, so an open screen only brings that cost forward. On a day without bells, the open screen adds it. PR #3 has the measurements.

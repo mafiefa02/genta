@@ -1583,6 +1583,28 @@ layer(NodeServices.layer)("BellEngine", (it) => {
     }),
   );
 
+  it.effect("knows the speaker during a long sound, and for two minutes after it is cut", () =>
+    Effect.gen(function* () {
+      const { computer, runGenta } = yield* makeComputer(JAKARTA, `${MONDAY} 06:00`);
+      computer.soundLength = Duration.minutes(10);
+      // A look that takes time cannot refresh the answer that starts it.
+      computer.preparation = Duration.seconds(1);
+      yield* Effect.gen(function* () {
+        const engine = yield* BellEngine;
+        yield* Effect.forkChild(engine.ringNow);
+        yield* TestClock.adjust("5 minutes");
+        assert.isTrue(yield* engine.sounding);
+        assert.strictEqual(yield* engine.speaker, "present");
+        yield* engine.stop;
+        yield* TestClock.adjust("50 seconds");
+        assert.strictEqual(yield* engine.speaker, "present");
+        assert.lengthOf(computer.warmed, 0);
+        yield* TestClock.adjust("2 minutes");
+        assert.strictEqual(yield* engine.speaker, "unknown");
+      }).pipe(runGenta);
+    }),
+  );
+
   it.effect("does not trust the speaker after a bell that failed", () =>
     Effect.gen(function* () {
       const { computer, runGenta } = yield* makeComputer(JAKARTA, `${MONDAY} 06:44`);
