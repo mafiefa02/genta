@@ -11,10 +11,10 @@ import {
   waitFor,
 } from "./smokeApp.ts";
 import { openMenu } from "./smokeLogin.ts";
-import { saveScreenPicture } from "./windowsLook.ts";
 import {
   namesInTaskbar,
   notificationsInWindows,
+  saveNotificationsPicture,
   senderOfNotifications,
 } from "./windowsNotifications.ts";
 
@@ -62,13 +62,22 @@ const expectTray = async (app: App, tooltip: string, topLine: string) => {
 
 export const expectCalmTray = (app: App) => expectTray(app, "Genta", "Buka Genta");
 
-const tryToRead = (what: string, read: () => string) => {
-  try {
-    console.log(`info: ${what}: ${read()}`);
-  } catch (error) {
-    console.log(`info: ${what} could not be read: ${String(error)}`);
-  }
-};
+/** Windows also has these in its own list, and no others. */
+const expectInWindows = (expected: ReadonlyArray<ReturnType<typeof lost>>) =>
+  waitFor(`Windows to list ${expected.length} notifications of Genta`, async () => {
+    const listed = notificationsInWindows().toSorted();
+    const wanted = expected.map(({ title, body }) => `${title} ${body}`).toSorted();
+    if (listed.join("\n") === wanted.join("\n")) return true;
+    throw new Error(`Windows lists "${listed.join('", "')}".`);
+  });
+
+/** Needs a tray icon that is not behind the arrow of the taskbar. */
+const expectInTaskbar = (tooltip: string) =>
+  waitFor(`the taskbar to say "${tooltip}"`, async () => {
+    const names = namesInTaskbar();
+    if (names.includes(tooltip.replace("\n", " "))) return true;
+    throw new Error(`The taskbar says "${names.join('", "')}".`);
+  });
 
 type Bells = {
   /** Has no speaker, and lost it too late for a warning a minute ahead. */
@@ -86,13 +95,14 @@ export const checkWarnings = async (app: App, { missed, risky }: Bells) => {
 
   await expectNotification(app, lost(missed));
   await expectNotification(app, atRisk(risky));
-  savePicture("notification-before", saveScreenPicture);
+  await expectInWindows([lost(missed), atRisk(risky)]);
   if (Date.now() >= risky.start) throw new Error("The warning came after the bell.");
-  tryToRead("Windows keeps", notificationsInWindows);
   const { title, body } = atRisk(risky);
-  await expectTray(app, `Genta\n${title}. ${body}`, title);
+  const tooltip = `Genta\n${title}. ${body}`;
+  await expectTray(app, tooltip, title);
+  savePicture("notification-before", saveNotificationsPicture);
   await openMenu(app, "tray-menu-trouble");
-  tryToRead("the taskbar says", namesInTaskbar);
+  await expectInTaskbar(tooltip);
   await hasNoWindow(app);
   console.log(
     "ok: without a window, a notification and the tray say a minute ahead that a bell has no speaker",
@@ -100,12 +110,9 @@ export const checkWarnings = async (app: App, { missed, risky }: Bells) => {
 
   await sleepUntil(risky.start + 60_000);
   await expectNotification(app, lost(risky));
-  savePicture("notification-after", saveScreenPicture);
-  tryToRead("Windows keeps", notificationsInWindows);
-  const kept = (await app.notifications()).map((each) => each.title);
-  if (kept.join() !== [lost(missed), lost(risky)].map((each) => each.title).join()) {
-    throw new Error(`Genta keeps the notifications ${kept.join(", ")}.`);
-  }
+  // The warning ahead is gone, because it is not true any more.
+  await expectInWindows([lost(missed), lost(risky)]);
+  savePicture("notification-after", saveNotificationsPicture);
   await hasNoWindow(app);
   console.log("ok: a notification says once that the bell was missed, and why");
 
@@ -128,5 +135,6 @@ export const checkCalmAgain = async (app: App, { risky }: Bells, next: DueBell) 
   if (Date.now() >= next.start) throw new Error("The speaker came back too late.");
   await sleepUntil(next.start);
   await expectCalmTray(app);
+  await expectInTaskbar("Genta");
   console.log("ok: the tray is normal again when the next bell rings");
 };

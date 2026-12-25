@@ -1,4 +1,9 @@
 import { powershell } from "./smokeApp.ts";
+import { saveScreenPicture } from "./windowsLook.ts";
+
+const WINDOWS_KEY = 0x5b;
+const N_KEY = 0x4e;
+const ESCAPE_KEY = 0x1b;
 
 const APP_ID = "com.mafiefa.genta";
 
@@ -6,19 +11,45 @@ const APP_ID = "com.mafiefa.genta";
 export const senderOfNotifications = () =>
   powershell(`(Get-StartApps | Where-Object AppID -eq '${APP_ID}').Name`).trim();
 
-/** The notifications of Genta that Windows still has in its list, one per line. */
+const linesOf = (output: string) => output.split(/\r?\n/).filter((line) => line !== "");
+
+/** The notifications of Genta that Windows has in its list. */
 export const notificationsInWindows = () =>
-  powershell(`
+  linesOf(
+    powershell(`
 $ErrorActionPreference = 'Stop'
 $null = [Windows.UI.Notifications.ToastNotificationManager, Windows.UI.Notifications, ContentType = WindowsRuntime]
 [Windows.UI.Notifications.ToastNotificationManager]::History.GetHistory('${APP_ID}') | ForEach-Object {
   ($_.Content.GetElementsByTagName('text') | ForEach-Object { $_.InnerText }) -join ' '
-}`).trim();
+}`),
+  );
 
-/** What a screen reader hears at the icons of the taskbar, which is the tooltip of each. */
+/** What a screen reader hears at each part of the taskbar. For a tray icon, it is the tooltip. */
 export const namesInTaskbar = () =>
-  powershell(`
+  linesOf(
+    powershell(`
 Add-Type -AssemblyName UIAutomationClient, UIAutomationTypes
 $bar = New-Object System.Windows.Automation.PropertyCondition([System.Windows.Automation.AutomationElement]::ClassNameProperty, 'Shell_TrayWnd')
 [System.Windows.Automation.AutomationElement]::RootElement.FindFirst('Children', $bar).FindAll('Descendants', [System.Windows.Automation.Condition]::TrueCondition) |
-  ForEach-Object { $_.Current.Name -replace '\\s+', ' ' } | Where-Object { $_ }`).trim();
+  ForEach-Object { $_.Current.Name -replace '\\s+', ' ' } | Where-Object { $_ }`),
+  );
+
+const press = (keys: ReadonlyArray<number>) =>
+  powershell(`
+Add-Type -Name Keys -Namespace Genta -MemberDefinition '[DllImport("user32.dll")] public static extern void keybd_event(byte key, byte scan, uint flags, UIntPtr extra);'
+${keys.map((key) => `[Genta.Keys]::keybd_event(${key}, 0, 0, [UIntPtr]::Zero)`).join("\n")}
+${keys.map((key) => `[Genta.Keys]::keybd_event(${key}, 0, 2, [UIntPtr]::Zero)`).join("\n")}
+Start-Sleep -Milliseconds 1500`);
+
+/**
+ * Takes a picture of the list of notifications, which **Windows + N** opens. A new notification may
+ * not pop up at all, because the computers of GitHub do not want to be disturbed.
+ */
+export const saveNotificationsPicture = (file: string) => {
+  press([WINDOWS_KEY, N_KEY]);
+  try {
+    saveScreenPicture(file);
+  } finally {
+    press([ESCAPE_KEY]);
+  }
+};

@@ -89,7 +89,7 @@ Run it with `node <script>` from `apps/desktop`. `app.send` takes every command 
 
 - Keep the whole output. Each `ok:` line names one proven behavior, and the table at the end has the memory of each state. In CI the table is also in the job summary.
 - A bell needs two proofs: the speaker meter heard it in its minute, and the record says `rang`. Silence also needs two: the meter heard nothing, and the record says why.
-- `--pictures <folder>` saves the screen in each state, in light and dark. On Windows, a file that ends in `-window` shows the whole window with its title bar, `tray-menu` shows the open menu of the tray icon, `tray-menu-trouble` shows it without a speaker, and `notification-before` and `notification-after` show the desktop around a lost bell. CI uploads them as `genta-screen-pictures`. Look at them, because no check judges how the screen looks.
+- `--pictures <folder>` saves the screen in each state, in light and dark. On Windows, a file that ends in `-window` shows the whole window with its title bar, `tray-menu` shows the open menu of the tray icon, `tray-menu-trouble` shows it without a speaker, and `notification-before` and `notification-after` show the notification list of Windows around a lost bell. CI uploads them as `genta-screen-pictures`. Look at them, because no check judges how the screen looks.
 - The meter exists only on Windows. On macOS, report the record alone, and say that no sound was measured.
 - When you add a behavior, add its check to the harness, and make it fail once by breaking the code. A script of your own that imports one check, such as `checkVolumeZero`, shows that in about a minute.
 
