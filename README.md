@@ -4,6 +4,8 @@ Genta rings scheduled bells from a Windows computer, for any place that runs on 
 
 Version 2 is a rewrite and is not ready for use. [docs/plan.md](docs/plan.md) says what comes next.
 
+Download the Windows installer of version 2 from the [releases page](https://github.com/mafiefa02/genta/releases). A release that starts with `v1` or `v0` is an older app.
+
 ## Run it
 
 You need [pnpm](https://pnpm.io/installation). It downloads the right version of Node.
