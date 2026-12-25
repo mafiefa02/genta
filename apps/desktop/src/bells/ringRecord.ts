@@ -102,6 +102,13 @@ const latest = Order.max<LocalMinute>(Order.String);
 const reachedBy = ({ position }: EngineRow, now: LocalMinute) =>
   position === null ? now : earliest(position, now);
 
+/**
+ * The screen mutes only today. So a mute for a later date means that the clock was wrong then or is
+ * wrong now, and it would silence that whole day without a sign.
+ */
+const muteAt = ({ muted_on }: EngineRow, now: LocalMinute) =>
+  muted_on !== null && muted_on <= dateOf(now) ? muted_on : null;
+
 /** The bells of the week in the minutes after `after`, up to and including `until`. */
 const bellsBetween = (week: Week, after: LocalMinute, until: LocalMinute) => {
   const found: Array<ComingBell> = [];
@@ -238,13 +245,9 @@ export class RingRecord extends Context.Service<
       // position that a publish has just saved, and would look like a clock that was set back.
       const catchUp = Effect.gen(function* () {
         const now = yield* clock.minute;
-        const {
-          live_week: week,
-          position,
-          return_to: setAside,
-          muted_on: mutedOn,
-          volume,
-        } = yield* readEngine;
+        const engine = yield* readEngine;
+        const { live_week: week, position, return_to: setAside, volume } = engine;
+        const mutedOn = muteAt(engine, now);
 
         if (now !== position) {
           const wasSetBack = position !== null && now < position;
@@ -281,7 +284,7 @@ export class RingRecord extends Context.Service<
           );
 
           const returnTo = hasReturned ? null : jumpedFar ? position : setAside;
-          yield* sql`UPDATE engine SET position = ${now}, return_to = ${returnTo}`;
+          yield* sql`UPDATE engine SET position = ${now}, return_to = ${returnTo}, muted_on = ${mutedOn}`;
         }
 
         return {
@@ -372,6 +375,7 @@ export class RingRecord extends Context.Service<
           const now = yield* clock.minute;
           const engine = yield* readEngine;
           const date = dateOf(now);
+          const mutedOn = muteAt(engine, now);
           const today = yield* dayAt(date, now, engine);
 
           // The bells of this minute are in the record, unless the loop is behind the clock.
@@ -381,14 +385,14 @@ export class RingRecord extends Context.Service<
           const next =
             today.rings.find(({ status }) => status === "waiting") ??
             bellsBetween(engine.live_week, after, until).find(
-              ({ minute }) => dateOf(minute) !== engine.muted_on && !isOver(ahead[minute] ?? []),
+              ({ minute }) => dateOf(minute) !== mutedOn && !isOver(ahead[minute] ?? []),
             );
           return {
             minute: now,
             today,
             next: next ?? null,
             liveWeek: engine.live_week,
-            muted: engine.muted_on === date,
+            muted: mutedOn === date,
             volume: engine.volume,
           };
         }).pipe(sql.withTransaction),

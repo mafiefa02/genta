@@ -251,6 +251,21 @@ layer(NodeServices.layer)("Screen", (it) => {
     }),
   );
 
+  it.effect("names the next bell of a day that was muted under a wrong date", () =>
+    Effect.gen(function* () {
+      const { runGenta, setWallClock } = yield* makeComputer(JAKARTA, `${TUESDAY} 06:00`);
+      yield* Effect.gen(function* () {
+        yield* publish({ tuesday: [bell("06:45")] });
+        yield* run({ _tag: "SetMuted", muted: true });
+        // The timers stand still, so no look has seen the new date.
+        yield* setWallClock(`${MONDAY} 07:00`);
+        const shown = yield* snapshot;
+        assert.isFalse(shown.muted);
+        assert.strictEqual(shown.next?.minute, `${TUESDAY} 06:45`);
+      }).pipe(runGenta);
+    }),
+  );
+
   it.effect("says why a command failed", () =>
     Effect.gen(function* () {
       const { computer, runGenta } = yield* makeComputer(JAKARTA, `${MONDAY} 06:40`);

@@ -1226,6 +1226,53 @@ layer(NodeServices.layer)("BellEngine", (it) => {
     }),
   );
 
+  it.effect("does not mute a day that is still to come after a mute under a wrong date", () =>
+    Effect.gen(function* () {
+      const { computer, runGenta, setWallClock } = yield* makeComputer(JAKARTA, `${TUESDAY} 06:00`);
+      yield* Effect.gen(function* () {
+        yield* publish({ monday: [bell("06:45")], tuesday: [bell("06:45")] });
+        yield* mute(true);
+        yield* setWallClock(`${MONDAY} 06:44`);
+        yield* TestClock.adjust("2 minutes");
+        yield* setWallClock(`${TUESDAY} 06:44`);
+        yield* TestClock.adjust("2 minutes");
+        assert.deepStrictEqual(yield* rings(MONDAY), ["06:45 rang"]);
+        assert.deepStrictEqual(yield* rings(TUESDAY), ["06:45 rang"]);
+        assert.lengthOf(computer.heard, 2);
+      }).pipe(runGenta);
+    }),
+  );
+
+  it.effect("drops a mute for tomorrow in time for the first bell after midnight", () =>
+    Effect.gen(function* () {
+      const { computer, runGenta, setWallClock } = yield* makeComputer(JAKARTA, `${TUESDAY} 06:00`);
+      yield* Effect.andThen(publish({ tuesday: [bell("00:00")] }), mute(true)).pipe(runGenta);
+      yield* setWallClock(`${MONDAY} 23:59`);
+      yield* Effect.gen(function* () {
+        yield* TestClock.adjust("80 seconds");
+        assert.deepStrictEqual(computer.warmed, [`${MONDAY} 23:59`]);
+        assert.deepStrictEqual(yield* rings(TUESDAY), ["00:00 rang"]);
+      }).pipe(runGenta);
+    }),
+  );
+
+  it.effect("rings the rest of a muted day after the clock was a day behind", () =>
+    Effect.gen(function* () {
+      const { computer, runGenta, setWallClock } = yield* makeComputer(JAKARTA, `${TUESDAY} 06:44`);
+      yield* Effect.gen(function* () {
+        yield* publish({ tuesday: [bell("06:45"), bell("06:47")] });
+        yield* mute(true);
+        yield* TestClock.adjust("80 seconds");
+        yield* setWallClock(`${MONDAY} 06:46`);
+        yield* TestClock.adjust("10 seconds");
+        yield* setWallClock(`${TUESDAY} 06:44`);
+        yield* TestClock.adjust("4 minutes");
+        assert.deepStrictEqual(computer.heard, [`${TUESDAY} 06:47 built-in`]);
+        assert.deepStrictEqual(yield* rings(TUESDAY), ["06:45 muted", "06:47 rang"]);
+      }).pipe(runGenta);
+    }),
+  );
+
   it.effect("mutes a bell that was missed when its minute comes again on a muted day", () =>
     Effect.gen(function* () {
       const { computer, runGenta, setWallClock } = yield* makeComputer(JAKARTA, `${MONDAY} 06:44`);
@@ -1252,7 +1299,7 @@ layer(NodeServices.layer)("BellEngine", (it) => {
         yield* publish(SCHOOL_DAYS);
         yield* TestClock.adjust("3 minutes");
         yield* mute(true);
-        yield* setWallClock("2027-01-11 07:00");
+        yield* setWallClock(`${MONDAY} 06:40`);
         yield* TestClock.adjust("10 seconds");
         yield* setWallClock(`${MONDAY} 07:00`);
         yield* TestClock.adjust("10 seconds");

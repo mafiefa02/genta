@@ -97,9 +97,10 @@ When a look finds that nothing has its turn to play, every `ringing` ring become
 - Like a publish, a mute first catches up. A bell that was missed before the mute stays missed.
 - Bells of the current minute that still wait become `muted` at once. A scheduled bell that is ringing is cut and recorded as `interrupted`. A bell that was rung by hand plays on.
 - An unmute lets later bells ring. A bell that was already recorded as `muted` stays so.
-- The mute ends with its date, because the next day has another date. It survives a restart. When the computer is off for the rest of the day, the next start records the bells of that day as `muted`.
+- The mute ends with its date, because the next day has another date. A mute for a past date changes nothing. It survives a restart. When the computer is off for the rest of the day, the next start records the bells of that day as `muted`.
 - **A publish on a muted day** changes the bells, not the mute. The new bells of that day are muted too.
-- **A clock that is set to another day** leaves the mute where it was. The bells of the other day ring. When the clock comes back to the muted date, the day is still muted.
+- **A clock that is set to a later day** leaves the mute where it was. The bells of the later day ring. When the clock comes back to the muted date, the day is still muted.
+- **A clock that is set to an earlier day** drops the mute. A screen can mute only today, so a mute for a date that is still to come means that the clock was wrong then or is wrong now. The mute would silence that whole day, and no screen would show it before. Genta drops it in the same transaction as the catch-up. Bells that were already recorded as `muted` stay so.
 - **A clock that is set back within the muted day** changes nothing for a `muted` ring. A `withdrawn` ring becomes `muted` when its minute comes again. In a past minute it becomes `waiting` as on any other day, so it still shows as missed.
 
 ## Volume 0
@@ -141,7 +142,8 @@ It takes its turn like a minute with bells does. One permit covers both, so two 
 - Genta sees the clock only when it looks. When the clock is set back and then forward again between two looks, Genta does not notice. A bell whose minute came back only in that time does not ring, and nothing new is recorded for it.
 - When a sound does not stop after Genta cut it, every later bell is missed until it does stop.
 - Genta remembers one muted date. After a mute on Tuesday, a clock that is set back to a muted Monday finds a Monday that is not muted.
-- A mute under a wrong date ends when the clock is corrected to another date. The bells of the true date ring.
+- A mute under a wrong date does not reach the true date. The bells of the true date ring.
+- A mute under the true date is lost when the clock is set to an earlier date, even for a few seconds. When the clock comes back to the muted date, the later bells of that day ring. Genta cannot know which of the two dates was wrong, and a day that is silent without a sign is worse.
 - When the clock was wrongly ahead on a muted day, the bells up to that time are recorded as `muted`. They stay silent after the correction, even when the user unmutes the day.
 - The second of two bells in a minute is missed when the first one plays past the end of the minute.
 
