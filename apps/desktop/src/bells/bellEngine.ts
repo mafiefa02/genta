@@ -11,6 +11,7 @@ import * as Layer from "effect/Layer";
 import * as Option from "effect/Option";
 import * as Ref from "effect/Ref";
 import * as Result from "effect/Result";
+import * as Scope from "effect/Scope";
 import * as Semaphore from "effect/Semaphore";
 
 import type { Health } from "./health.ts";
@@ -79,9 +80,18 @@ export class BellEngine extends Context.Service<
       // next look, or another bell may take its place.
       let unreported: ReadonlyArray<Cause.Cause<RecordError>> = [];
 
+      // A window costs about 22 MB, so one that cannot play closes at once and not with the bell.
+      const readyOrClosed = Effect.fnUntraced(function* (sound: Sound) {
+        const window = yield* Scope.fork(yield* Effect.scope);
+        return yield* player.ready(sound).pipe(
+          Scope.provide(window),
+          Effect.onError((cause) => Scope.close(window, Exit.failCause(cause))),
+        );
+      });
+
       // A bug in the player must end up on the ring, like any other reason for silence.
       const ready = (sound: Sound) =>
-        player.ready(sound).pipe(
+        readyOrClosed(sound).pipe(
           Effect.catchDefect((cause) => Effect.fail(new PlayerFailed({ cause }))),
           speaker.learnFrom,
           Effect.tapError((error) => Effect.logWarning(error)),

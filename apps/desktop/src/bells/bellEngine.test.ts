@@ -532,6 +532,23 @@ layer(NodeServices.layer)("BellEngine", (it) => {
     }),
   );
 
+  it.effect("closes the window of a damaged sound before it opens one for the built-in bell", () =>
+    Effect.gen(function* () {
+      const { computer, runGenta } = yield* makeComputer(JAKARTA, `${MONDAY} 06:44`);
+      computer.unplayable.add("rusak.mp3");
+      yield* Effect.gen(function* () {
+        yield* publish({ monday: [bell("06:45", "Masuk", "rusak.mp3")] });
+        yield* TestClock.adjust("65 seconds");
+        assert.deepStrictEqual(computer.asked, ["rusak.mp3", "built-in"]);
+        assert.strictEqual(computer.openWindows, 1);
+        assert.strictEqual(computer.mostOpenWindows, 1);
+        yield* TestClock.adjust("10 seconds");
+        assert.strictEqual(computer.openWindows, 0);
+        assert.deepStrictEqual(yield* rings(MONDAY), ["06:45 rang sound-unplayable"]);
+      }).pipe(runGenta);
+    }),
+  );
+
   it.effect("rings the other bell of a minute when one cannot play", () =>
     Effect.gen(function* () {
       const { computer, runGenta } = yield* makeComputer(JAKARTA, `${MONDAY} 06:44`);

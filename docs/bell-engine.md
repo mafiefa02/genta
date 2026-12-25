@@ -81,7 +81,7 @@ In both cases, Genta goes on from the position that was set aside, as if the clo
 ## Ringing one bell
 
 1. Read the volume and the clock. When the minute is over, leave the ring `waiting`. It was missed. At volume 0, record the ring as `muted` and go on to the next ring of the minute. [Volume 0](#volume-0) says more.
-2. Ask the player for the sound with `ready`. When the file is missing or damaged, use the bell that ships with Genta. When nothing can play, note the problem on the ring and go on to the next ring of the minute.
+2. Ask the player for the sound with `ready`. When the file is missing or damaged, close its window and use the bell that ships with Genta. When nothing can play, note the problem on the ring and go on to the next ring of the minute.
 3. Do step 1 again, because the player can take seconds to get ready.
 4. Claim the ring: one `UPDATE` from `waiting` to `ringing`, committed with `synchronous = FULL`. The claim also replaces the problem. It writes `sound-unplayable` when the bell that ships with Genta stands in, and clears the problem otherwise.
 5. Play, then record `rang`, `failed`, or `interrupted`. No interrupt may fall between the claim and that record without the record being written. Nothing is tried twice after the claim.
