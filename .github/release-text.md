@@ -1,6 +1,6 @@
 Genta membunyikan bel secara otomatis sesuai jadwal dari komputer Windows, tanpa memerlukan internet. Anda mengatur jam bel untuk setiap hari, menghubungkan pengeras suara, lalu Genta berjalan di latar belakang.
 
-**Ini adalah versi awal ({{version}}) untuk uji coba.** Anda mungkin menemukan kesalahan, jadi jangan jadikan Genta satu-satunya bel Anda. Kalender hari libur, pilihan suara bel, dan pembaruan otomatis belum tersedia. Versi 1 adalah aplikasi lama yang berbeda, dan jadwalnya tidak dapat dipindahkan ke versi ini.
+**Ini adalah versi awal ({{version}}) untuk uji coba.** Anda mungkin menemukan kesalahan, jadi jangan jadikan Genta satu-satunya bel Anda. Pembaruan otomatis belum tersedia. Versi 1 adalah aplikasi lama yang berbeda, dan jadwalnya tidak dapat dipindahkan ke versi ini.
 
 ## Cara memasang
 
