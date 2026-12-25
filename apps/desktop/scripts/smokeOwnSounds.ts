@@ -139,6 +139,7 @@ export const checkOwnSounds = async (app: App, meter: SpeakerMeter | undefined) 
     throw new Error("A usual sound that nobody published plays already.");
   }
   await commandFromPage(app, { _tag: "Stop" });
+  await staysSilentAfter(Date.now(), "Stop");
   console.log("ok: a usual sound that waits changes nothing that rings");
 
   const left = MINUTE_MS - (Date.now() % MINUTE_MS);
