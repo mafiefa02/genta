@@ -21,10 +21,12 @@ export const shownDay = ({ minute, today, live, next }: Snapshot, picked: Weekda
 };
 
 const TONE = {
-  plain: "",
-  past: "text-muted-foreground",
-  now: "font-semibold text-accent-text",
-  bad: "font-semibold text-alarm",
+  plain: { row: "", words: "" },
+  past: { row: "text-muted-foreground", words: "" },
+  now: { row: "font-semibold text-accent-text", words: "" },
+  // The bell is not lost yet, so it must not look like one that is.
+  atRisk: { row: "", words: "font-semibold text-alarm" },
+  lost: { row: "font-semibold text-alarm", words: "" },
 };
 
 type Status = {
@@ -37,8 +39,8 @@ const HAPPENED = {
   ringing: { tone: "now", words: "Sedang berbunyi", icon: "bell" },
   rang: { tone: "past", words: null, icon: "check" },
   interrupted: { tone: "past", words: "Terhenti" },
-  failed: { tone: "bad", words: "Gagal", icon: "cross" },
-  missed: { tone: "bad", words: "Terlewat", icon: "cross" },
+  failed: { tone: "lost", words: "Gagal", icon: "cross" },
+  missed: { tone: "lost", words: "Terlewat", icon: "cross" },
   muted: { tone: "past", words: "Senyap" },
 } as const satisfies Record<Exclude<BellOfToday["status"], "coming">, Status>;
 
@@ -51,37 +53,38 @@ const statusOf = (
     return { ...HAPPENED.rang, words: "Memakai suara bawaan" };
   }
   if (status !== "coming") return HAPPENED[status];
-  if (problem !== null) return { tone: "bad", words: "Belum berbunyi" };
+  if (problem !== null) return { tone: "atRisk", words: "Belum berbunyi" };
   if (muted || volume === 0) return HAPPENED.muted;
   // `next` ignores both, and one marked bell would read as if only that one were in danger.
-  if (speaker === "absent") return { tone: "bad", words: "Tidak akan berbunyi" };
-  if (health._tag === "Failing") return { tone: "bad", words: "Mungkin tidak berbunyi" };
+  if (speaker === "absent") return { tone: "atRisk", words: "Tidak akan berbunyi" };
+  if (health._tag === "Failing") return { tone: "atRisk", words: "Mungkin tidak berbunyi" };
   return isNext ? { tone: "now", words: "Berikutnya" } : { tone: "plain", words: null };
 };
 
-const row = AppDef.fragment((h, bell: Pick<BellOfToday, "time" | "name">, status: Status | null) =>
-  h.li
-    .class(
-      "grid min-h-control-row grid-cols-[64px_minmax(0,1fr)_auto] items-center border-b border-muted py-1 last:border-0",
-      TONE[status?.tone ?? "plain"],
-    )
-    .children(
-      h.span
-        .class(status === null || status.tone === "plain" ? "font-medium" : null)
-        .children(showTime(bell.time)),
-      h.span.class("pr-3 wrap-anywhere").children(bell.name),
-      h.span
-        .class("flex items-center gap-1.5")
-        .children(
-          status?.icon && status.icon !== "check" && Icon(h, status.icon),
-          status?.words,
-          status?.icon === "check" &&
-            h.span
-              .attrs({ role: "img", "aria-label": "Berbunyi" })
-              .class("text-success")
-              .children(Icon(h, "check")),
-        ),
-    ),
+const row = AppDef.fragment(
+  (h, bell: Pick<BellOfToday, "time" | "name">, status: Status | null) => {
+    const tone = TONE[status?.tone ?? "plain"];
+    return h.li
+      .class(
+        "grid min-h-control-row grid-cols-[64px_minmax(0,1fr)_auto] items-center border-b border-muted py-1 last:border-0",
+        tone.row,
+      )
+      .children(
+        h.span.class(tone.row === "" ? "font-medium" : null).children(showTime(bell.time)),
+        h.span.class("pr-3 wrap-anywhere").children(bell.name),
+        h.span
+          .class("flex items-center gap-1.5", tone.words)
+          .children(
+            status?.icon && status.icon !== "check" && Icon(h, status.icon),
+            status?.words,
+            status?.icon === "check" &&
+              h.span
+                .attrs({ role: "img", "aria-label": "Berbunyi" })
+                .class("text-success")
+                .children(Icon(h, "check")),
+          ),
+      );
+  },
 );
 
 const todayRows = AppDef.fragment((h, snapshot: Snapshot) => {

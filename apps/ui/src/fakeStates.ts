@@ -96,6 +96,16 @@ export const STATES = {
       }),
     ),
   speaker: () => makeFakeGenta(shown({ speaker: "absent" })),
+  speakerDone: () => makeFakeGenta(shown({ minute: EVENING.minute, speaker: "absent" })),
+  speakerRetrying: () =>
+    makeFakeGenta(
+      shown({
+        minute: NOON,
+        next: { minute: NOON, name: "Makan siang" },
+        today: happened({ "12:00": { problem: "no-speaker" } }),
+        speaker: "absent",
+      }),
+    ),
   muted: () => makeFakeGenta(shown({ muted: true })),
   sounding: () => makeFakeGenta(shown({ sounding: true })),
   ringing: () =>

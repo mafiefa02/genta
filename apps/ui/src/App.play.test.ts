@@ -250,15 +250,37 @@ layer(Host, { buildPerTest: true })("App", (it) => {
         yield* play.expect(heading).toHaveText("Pengeras suara tidak ditemukan");
         yield* play
           .expect(alert)
-          .toHaveText(
-            /Bel tidak akan berbunyi sampai pengeras suara disambungkan ke komputer ini.$/,
-          );
+          .toHaveText(/Bel 12.00 tidak akan berbunyi. Sambungkan pengeras suara ke komputer ini.$/);
         yield* play.expect(row("12.00")).toHaveText(/Tidak akan berbunyi$/);
         yield* play.expect(row("13.00")).toHaveText(/Tidak akan berbunyi$/);
         yield* play.expect(row("16.30")).toHaveText(/Tidak akan berbunyi$/);
         yield* play.expect(button("Bunyikan bel")).toBeDisabled();
         play.fake.tell(show({}));
         yield* play.expect(heading).toHaveText("12.00");
+      }),
+    );
+
+    it.effect.each([
+      { when: "after the last bell", state: STATES.speakerDone },
+      {
+        when: "on a muted day",
+        state: () => makeFakeGenta(show({ speaker: "absent", muted: true })),
+      },
+      { when: "without bells", state: STATES.firstSpeaker },
+    ])("says only what to do about the speaker $when", ({ state }) =>
+      Effect.gen(function* () {
+        const play = yield* open(state());
+        yield* play
+          .expect(alert)
+          .toHaveText("Pengeras suara tidak ditemukanSambungkan pengeras suara ke komputer ini.");
+      }),
+    );
+
+    it.effect("does not give up a bell that a new speaker can still ring", () =>
+      Effect.gen(function* () {
+        const play = yield* open(STATES.speakerRetrying());
+        yield* play.expect(alert).toHaveText(/Bel 12.00 belum berbunyi. Sambungkan/);
+        yield* play.expect(row("12.00")).toHaveText(/Belum berbunyi$/);
       }),
     );
 

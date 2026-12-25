@@ -13,6 +13,9 @@ import { AppDef, AppMessage, type AppModel, Volume } from "./definition.ts";
 import { Alert, Button, Icon } from "./parts.ts";
 import { countdown, dateOf, dayAndTime, showTime, timeOf, WEEKDAYS } from "./words.ts";
 
+const sentences = (...parts: ReadonlyArray<string | null>) =>
+  parts.filter((each) => each !== null).join(" ");
+
 export const isEmpty = (week: Snapshot["live"]) => WEEKDAYS.every((day) => week[day].length === 0);
 
 /** What went wrong with the bells of today. */
@@ -113,9 +116,15 @@ const trouble = ({ contact, snapshot }: AppModel) => {
     };
   }
   if (snapshot?.speaker === "absent") {
+    const next = nextToday(snapshot);
+    const atRisk = next && `Bel ${timeOf(next.minute)} tidak akan berbunyi.`;
     return {
       title: "Pengeras suara tidak ditemukan",
-      detail: "Bel tidak akan berbunyi sampai pengeras suara disambungkan ke komputer ini.",
+      detail: sentences(
+        // Genta still rings this one when the speaker is back within the minute.
+        aboutRetry(snapshot.today)?.title ?? atRisk,
+        "Sambungkan pengeras suara ke komputer ini.",
+      ),
       why: null,
     };
   }
@@ -199,9 +208,6 @@ const troublePanel = AppDef.fragment((h, model: AppModel) => {
       )
   );
 });
-
-const sentences = (...parts: ReadonlyArray<string | null>) =>
-  parts.filter((each) => each !== null).join(" ");
 
 const complaint = AppDef.fragment((h, { title, detail }: Complaint) =>
   h.p
