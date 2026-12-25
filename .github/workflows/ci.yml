@@ -53,7 +53,7 @@ jobs:
   windows:
     name: Windows
     runs-on: windows-latest
-    timeout-minutes: 30
+    timeout-minutes: 40
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
       - uses: voidzero-dev/setup-vp@f73b5bad028718b08aaee25279c97aecd73644b3 # v1.23.2
@@ -78,6 +78,10 @@ jobs:
       # GitHub's Windows computers have no speaker. This adds a virtual one, VB-CABLE.
       - uses: LABSN/sound-ci-helpers@19599c3a177e6420c061a473b5aa63d1bc73c925 # v1.0.6
         timeout-minutes: 3
+      - name: Probe the tray
+        run: node apps/desktop/scripts/probeTray.ts --executable "$env:LOCALAPPDATA\Programs\genta\Genta.exe" --pictures "$env:RUNNER_TEMP\pictures"
+        timeout-minutes: 8
+        continue-on-error: true
       - name: Smoke check the installed app
         run: node apps/desktop/scripts/smoke.ts --executable "$env:LOCALAPPDATA\Programs\genta\Genta.exe" --pictures "$env:RUNNER_TEMP\pictures"
         timeout-minutes: 20

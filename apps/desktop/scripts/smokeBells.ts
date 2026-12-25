@@ -15,7 +15,8 @@ import {
 } from "./smokeApp.ts";
 import { commandFromPage, lastUpdate, subscribePage } from "./smokeBridge.ts";
 import { SPEAKER_LAG_MS, withoutSpeakers } from "./smokeSounds.ts";
-import { checkCalmAgain, checkWarnings, expectCalmTray } from "./smokeWarnings.ts";
+import { expectCalmTray } from "./smokeTray.ts";
+import { checkCalmAgain, checkWarnings } from "./smokeWarnings.ts";
 import type { SpeakerMeter } from "./windowsSpeaker.ts";
 
 export const MINUTE_MS = 60_000;

@@ -3,15 +3,16 @@ import * as Electron from "electron";
 // oxlint-disable-next-line effecttsgo/node-builtin-import -- Electron takes plain Node paths.
 import * as NodePath from "node:path";
 
-import { type Complaint, tooltipOf } from "./screen/problems.ts";
+import { type Complaint, tooltipOf, type TrayState } from "./screen/problems.ts";
 import { canStartAtLogin, startsAtLogin } from "./startAtLogin.ts";
 
-const trayIcon = () =>
-  process.platform === "win32"
-    ? NodePath.join(__dirname, "../build/icon.ico")
-    : Electron.nativeImage
-        .createFromPath(NodePath.join(__dirname, "../build/icon.png"))
-        .resize({ width: 18, height: 18 });
+/** Windows picks the size from the `.ico`, and macOS finds the `@2x` picture beside the `.png`. */
+const pictureOf = (icon: TrayState["icon"]) =>
+  NodePath.join(
+    __dirname,
+    "../build/tray",
+    `${icon}.${process.platform === "win32" ? "ico" : "png"}`,
+  );
 
 type TrayOptions = {
   readonly hardwareAcceleration: boolean;
@@ -63,23 +64,21 @@ const makeMenu = (options: TrayOptions) => {
 export const makeTray = (options: TrayOptions) =>
   Effect.acquireRelease(
     Effect.sync(() => {
-      const tray = new Electron.Tray(trayIcon());
-      const { menu, showTrouble: showInMenu } = makeMenu(options);
-      let tooltip = tooltipOf(null);
-      tray.setToolTip(tooltip);
-      /**
-       * The one place where the tray learns that something is wrong, or that nothing is. An icon for
-       * "something is wrong" goes here too, with `tray.setImage`.
-       */
-      const showTrouble = (trouble: Complaint | null) => {
-        tooltip = tooltipOf(trouble);
-        tray.setToolTip(tooltip);
-        showInMenu(trouble);
+      const { menu, showTrouble } = makeMenu(options);
+      let state: TrayState = { icon: "working" };
+      const tray = new Electron.Tray(pictureOf(state.icon));
+      tray.setToolTip(tooltipOf(state));
+      /** The one place where the tray learns how Genta is. */
+      const show = (next: TrayState) => {
+        if (next.icon !== state.icon) tray.setImage(pictureOf(next.icon));
+        state = next;
+        tray.setToolTip(tooltipOf(state));
+        showTrouble(state.icon === "wrong" ? state.trouble : null);
       };
       tray.setContextMenu(menu);
       tray.on("click", options.open);
       // Electron sets a tooltip and never gives it back.
-      return { tray, menu, showTrouble, readTooltip: () => tooltip };
+      return { tray, menu, show, readTooltip: () => tooltipOf(state) };
     }),
     ({ tray }) => Effect.sync(() => tray.destroy()),
   );

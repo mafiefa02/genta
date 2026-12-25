@@ -2,6 +2,18 @@
 
 Genta spends its day in the tray with its window closed. When something is wrong then, a Windows notification says it once, and the tray says it for as long as it is true. This page is the reference for when Genta warns and what it says. [plan.md](plan.md) has the rule behind it: a bell that did not ring is recorded, and the app shows it.
 
+## The tray icon
+
+| Icon                       | Meaning                                                                        | Tooltip                                           |
+| -------------------------- | ------------------------------------------------------------------------------ | ------------------------------------------------- |
+| A white bell on blue       | Genta works.                                                                   | "Genta"                                           |
+| A white "!" on red         | Something is wrong. The table below has every case.                            | What is wrong, and what follows from it           |
+| A crossed-out bell on gray | No scheduled bell sounds, because the user muted today or set the volume to 0. | "Disenyapkan hari ini", or "Volume 0, bel senyap" |
+
+When something is wrong and the user also wants silence, the icon is red. When today is muted at volume 0, the tooltip names the volume, as the screen does. Silence raises no notification and adds no line to the tray menu. The blue icon comes back within five seconds after the volume goes up, the mute is taken back, or the muted day ends.
+
+The drawings are in [build/tray](../apps/desktop/build/tray), one for each state and size. After you edit one, run `node scripts/buildTrayIcons.ts` in `apps/desktop` and commit the files that it writes. The icon of the window and the installer is the logo, in `build/icon.ico`.
+
 ## When Genta warns
 
 | What is wrong                                                      | Notification                                                                       | Tray                                                   |
@@ -27,7 +39,7 @@ Genta shows one notification for all the bells of today that passed, such as "3 
 
 [watchTroubles.ts](../apps/desktop/src/watchTroubles.ts) looks every five seconds, for as long as the engine runs. It only reads:
 
-- `RingRecord.overview` gives today's rings, the next bell, and the volume.
+- `RingRecord.overview` gives today's rings, the next bell, the mute, and the volume.
 - `BellEngine.health` gives the state of the engine.
 - `BellEngine.knownSpeaker` gives what the bells learned about the speaker. It never starts a look. The player warms up a minute before a bell, and that window tells Genta in time.
 
@@ -37,7 +49,7 @@ It does not call `Screen.snapshot`, because that opens hidden windows. So with t
 
 [problems.ts](../apps/desktop/src/screen/problems.ts) holds the sentences for the screen, the tray, and the notifications. A notification has the title and the detail of one problem. The tooltip has both in one text, below the name Genta. The first line of the tray menu has the title, and a click on it opens the window. Windows cuts a tooltip after 127 characters, and `problems.test.ts` fails when a sentence is longer.
 
-`showTrouble` in [tray.ts](../apps/desktop/src/tray.ts) is the one place where the tray learns that something is wrong, or that nothing is.
+`show` in [tray.ts](../apps/desktop/src/tray.ts) is the one place where the tray learns how Genta is.
 
 ## Notifications of Windows
 

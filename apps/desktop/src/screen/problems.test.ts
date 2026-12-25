@@ -30,7 +30,10 @@ describe("problems", () => {
         ];
       }),
     ];
-    const tooLong = troubles.map(Problems.tooltipOf).filter((tooltip) => tooltip.length > 127);
+    const tooLong = troubles
+      .filter((trouble) => trouble !== null)
+      .map((trouble) => Problems.tooltipOf({ icon: "wrong", trouble }))
+      .filter((tooltip) => tooltip.length > 127);
     assert.deepStrictEqual(tooLong, []);
   });
 });
