@@ -1,4 +1,4 @@
-import type { Bridge } from "@genta/desktop/screen/bridge";
+import type { SoundBridge } from "@genta/desktop/screen/bridge";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
 import * as KeyValueStore from "effect/persistence/KeyValueStore";
@@ -11,7 +11,7 @@ import { Undated } from "./undated.ts";
 declare global {
   interface Window {
     /** The preload script puts it there. */
-    readonly genta?: Bridge;
+    readonly genta?: SoundBridge;
   }
 }
 

@@ -5,13 +5,12 @@ import * as Schema from "effect/Schema";
 import * as UiSchema from "effect/ui/UiSchema";
 import * as Html from "effect/ui/html/Html";
 
-import { Failure } from "./ask.ts";
+import { About, Failure } from "./ask.ts";
 import { Row } from "./editing.ts";
+import { Sound } from "./sounds.ts";
 
 export const { volume: Volume } = Snapshot.fields;
 export type Volume = typeof Volume.Type;
-const About = Schema.Literals(["schedule", "sound", "mute", "volume"]);
-export type About = typeof About.Type;
 
 export const AppMessage = UiSchema.TaggedEnum({
   ReceivedUpdate: { update: Update },
@@ -19,6 +18,8 @@ export const AppMessage = UiSchema.TaggedEnum({
   LostContact: {},
   ClickedRing: {},
   ClickedStop: {},
+  ClickedStopHearing: {},
+  TookUsual: { sound: Sound },
   ClickedMute: { muted: Schema.Boolean },
   MovedVolume: { volume: Volume },
   ReleasedVolume: { volume: Volume },

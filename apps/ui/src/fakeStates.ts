@@ -1,10 +1,12 @@
 import { LocalMinute } from "@genta/desktop/bells/localTime";
 import type { Update } from "@genta/desktop/screen/bridge";
 import type { Snapshot } from "@genta/desktop/screen/contract";
+import { everyDay } from "@genta/desktop/bells/schedule";
 import * as DateTime from "effect/DateTime";
 
 import { Volume } from "./definition.ts";
 import { makeFakeGenta, NO_BELLS, type Refusal, snapshotOf, WEEK } from "./fakeGenta.ts";
+import { type Sound, SoundFile } from "./sounds.ts";
 
 type BellOfToday = Snapshot["today"][number];
 
@@ -20,6 +22,43 @@ export const DRAFT = {
   ...WEEK,
   tuesday: WEEK.tuesday.slice(0, 4),
   wednesday: WEEK.wednesday.slice(0, 4),
+};
+
+export const SONG = SoundFile.make("Lagu istirahat.mp3");
+export const ANNOUNCEMENT = SoundFile.make("Pengumuman pulang.wav");
+const FILES = [SONG, ANNOUNCEMENT];
+
+const NO_SOUNDS = NORMAL.sounds;
+/** The usual sound that rings, and the one that waits for its turn. */
+export const usualSound = (live: Sound, draft = live) => ({
+  sounds: { ...NO_SOUNDS, usual: { live, draft } },
+});
+
+const SOUNDS: Readonly<Record<string, SoundFile>> = {
+  "Makan siang": SONG,
+  Selesai: ANNOUNCEMENT,
+};
+/** Two bells of each day have a sound of their own. */
+export const SOUND_WEEK = everyDay((day) =>
+  WEEK[day].map((bell) => Object.assign({}, bell, { sound: SOUNDS[bell.name] ?? null })),
+);
+
+const LONG_SONG = SoundFile.make(
+  "Lagu penutup kegiatan harian versi lengkap dengan paduan suara, rekaman tahun 2019.mp3",
+);
+const LONG_WORD = SoundFile.make("Pertanggungjawabanpenyelenggaraankegiatanrekaman.wav");
+const MANY_FILES = [
+  LONG_SONG,
+  LONG_WORD,
+  ...FILES,
+  ...["Denting", "Gong", "Lonceng", "Mars", "Nada pagi", "Nada sore", "Sirene"].map((name) =>
+    SoundFile.make(`${name}.mp3`),
+  ),
+];
+const LONG_SOUNDS: Readonly<Record<string, SoundFile>> = {
+  "12:00": LONG_WORD,
+  "15:00": LONG_SONG,
+  "16:30": SoundFile.make("Suara yang berkasnya dihapus orang lain dari folder Genta.mp3"),
 };
 
 const shown = (changes: Partial<Snapshot> = {}): Update => ({
@@ -130,6 +169,31 @@ export const STATES = {
   first: () => makeFakeGenta(shown({ live: NO_BELLS })),
   firstSpeaker: () => makeFakeGenta(shown({ live: NO_BELLS, speaker: "absent" })),
   draft: () => makeFakeGenta(shown({ draft: DRAFT })),
+  sounds: () => makeFakeGenta(shown({ live: SOUND_WEEK }), { files: FILES }),
+  soundsRefused: () =>
+    makeFakeGenta(shown({ live: SOUND_WEEK }), {
+      files: FILES,
+      picked: { _tag: "Refused", why: "unplayable" },
+    }),
+  soundAdded: () => makeFakeGenta(shown(), { picked: { _tag: "Added", sound: SONG } }),
+  soundUnused: () => makeFakeGenta(shown(), { files: FILES }),
+  soundMissing: () => makeFakeGenta(shown({ live: SOUND_WEEK }), { files: [ANNOUNCEMENT] }),
+  usualMissing: () => makeFakeGenta(shown(usualSound(SONG))),
+  soundWaiting: () => makeFakeGenta(shown(usualSound(null, SONG)), { files: FILES }),
+  bothWaiting: () =>
+    makeFakeGenta(shown({ draft: DRAFT, ...usualSound(null, SONG) }), { files: FILES }),
+  longSounds: () =>
+    makeFakeGenta(
+      shown({
+        live: everyDay((day) =>
+          LONG_WEEK[day].map((bell) =>
+            Object.assign({}, bell, { sound: LONG_SOUNDS[bell.time] ?? null }),
+          ),
+        ),
+        ...usualSound(LONG_WORD, LONG_SONG),
+      }),
+      { files: MANY_FILES },
+    ),
   failing: () => makeFakeGenta(shown({ health: failing })),
   failingSpeaker: () => makeFakeGenta(shown({ health: failing, speaker: "absent" })),
   unreadable: () => makeFakeGenta({ _tag: "Unreadable" }),

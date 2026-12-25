@@ -59,7 +59,8 @@ export const isNoSuchTime = (typed: string) =>
   HOUR_AND_MINUTE.test(typed.trim()) && parseTime(typed) === undefined;
 
 /** An untouched new row. It is not a bell yet. */
-export const isBlank = (row: Row) => row.suggested && row.name === "" && row.mistyped === null;
+export const isBlank = ({ suggested, name, mistyped, sound }: Row) =>
+  suggested && name === "" && mistyped === null && sound === null;
 
 const byTime = Order.mapInput(Order.String, (row: Row) => row.time ?? "24:00");
 const inOrder = (rows: ReadonlyArray<Row>) => Arr.sort(rows, byTime);
@@ -172,6 +173,9 @@ export const setName = (editing: Editing, id: number, typed: string) => {
   // Nobody can tell two nameless bells apart, so a bell that had a name never loses it.
   return change(editing, id, { name: name === "" && row?.name !== "" ? NAMELESS : name });
 };
+
+export const setSound = (editing: Editing, id: number, sound: Row["sound"]) =>
+  change(editing, id, { sound });
 
 const minutesOf = (time: LocalTime) => Number(time.slice(0, 2)) * 60 + Number(time.slice(3));
 

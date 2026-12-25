@@ -9,11 +9,12 @@ import * as Component from "effect/ui/Component";
 import * as Subscription from "effect/ui/Subscription";
 import * as HtmlCommand from "effect/ui/html/HtmlCommand";
 
-import { Ask } from "./ask.ts";
+import { type About, Ask } from "./ask.ts";
 import { dayPanel, DayPanel, shownDay, START, startButton } from "./day.ts";
-import { type About, AppDef, AppMessage, type AppModel } from "./definition.ts";
+import { AppDef, AppMessage, type AppModel } from "./definition.ts";
 import { Editor } from "./Editor.ts";
 import { Genta } from "./genta.ts";
+import { isUsualWaiting } from "./sounds.ts";
 import { Undated } from "./undated.ts";
 import {
   blindPanel,
@@ -103,6 +104,8 @@ export const App = AppDef.make({
     LostContact: ($) => $.evolve({ contact: "lost" }),
     ClickedRing: ($) => $.run(ask("sound", { _tag: "RingNow" })),
     ClickedStop: ($) => $.run(ask("sound", { _tag: "Stop" })),
+    ClickedStopHearing: ($) => $.run(ask("sound", { _tag: "StopHearing" })),
+    TookUsual: ($, { sound }) => $.run(ask("usualSound", { _tag: "ChooseUsualSound", sound })),
     ClickedMute: ($, { muted }) => $.run(ask("mute", { _tag: "SetMuted", muted })),
     MovedVolume: ($, { volume }) => $.evolve({ volume }),
     ReleasedVolume: ($, { volume }) =>
@@ -146,8 +149,7 @@ export const App = AppDef.make({
       Editor(h, {
         key: "editor",
         props: {
-          live: snapshot.live,
-          draft: snapshot.draft,
+          snapshot,
           undated: model.undated,
           initialDay: editor.day,
           initialAdd: editor.add,
@@ -162,6 +164,7 @@ export const App = AppDef.make({
     const isUntouched =
       isEmpty(snapshot.live) &&
       changedDays(snapshot.live, snapshot.draft).length === 0 &&
+      !isUsualWaiting(snapshot.sounds) &&
       model.undated.length === 0;
     if (!isUntouched || isTroubled(model)) {
       return main.children(nowPanel(h, model, snapshot), dayPanel(h, model, snapshot));
