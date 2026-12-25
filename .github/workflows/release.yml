@@ -1,0 +1,42 @@
+name: Release
+
+on:
+  push:
+    tags:
+      - "v*"
+
+permissions:
+  contents: read
+
+jobs:
+  ci:
+    name: CI
+    uses: ./.github/workflows/ci.yml
+
+  # It runs no code from the repo, because it is the one job that can write to it.
+  publish:
+    name: Publish
+    needs: ci
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: genta-release
+          path: genta-release
+      - name: Publish the GitHub Release
+        env:
+          GH_REPO: ${{ github.repository }}
+          GH_TOKEN: ${{ github.token }}
+          PRERELEASE: ${{ needs.ci.outputs.prerelease }}
+        run: |
+          # Only a plain "false" can take the "Latest" mark, so a lost output cannot.
+          kind=(--prerelease --latest=false)
+          if [[ $PRERELEASE == false ]]; then kind=(--latest); fi
+          gh release create "$GITHUB_REF_NAME" genta-release/Genta-Setup-* \
+            --verify-tag \
+            --title "Genta $GITHUB_REF_NAME" \
+            --notes-file genta-release/release-text.md \
+            "${kind[@]}"

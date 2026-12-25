@@ -5,6 +5,12 @@ on:
   push:
     branches:
       - main
+  # release.yml runs all of this on a version tag.
+  workflow_call:
+    outputs:
+      prerelease:
+        description: Whether the version has a pre-release part, such as `-alpha.1`.
+        value: ${{ jobs.version.outputs.prerelease }}
 
 permissions:
   contents: read
@@ -89,15 +95,81 @@ jobs:
           path: ${{ runner.temp }}/pictures/*.png
           if-no-files-found: error
 
+  version:
+    name: Version
+    runs-on: ubuntu-24.04
+    timeout-minutes: 2
+    outputs:
+      version: ${{ steps.read.outputs.version }}
+      prerelease: ${{ steps.read.outputs.prerelease }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - name: Read the version, and compare it with the tag
+        id: read
+        run: |
+          version=$(jq --raw-output .version apps/desktop/package.json)
+          if ! [[ $version =~ ^[0-9]+\.[0-9]+\.[0-9]+(-[0-9A-Za-z.-]+)?$ ]]; then
+            echo "::error::apps/desktop/package.json has the version '$version'. Use a version such as 2.0.0 or 2.0.0-alpha.1."
+            exit 1
+          fi
+          if [[ $GITHUB_REF_TYPE == tag && $GITHUB_REF_NAME != "v$version" ]]; then
+            echo "::error::The tag is $GITHUB_REF_NAME, but apps/desktop/package.json says $version. The tag must be v$version."
+            exit 1
+          fi
+          prerelease=false
+          if [[ $version == *-* ]]; then prerelease=true; fi
+          echo "version=$version" >> "$GITHUB_OUTPUT"
+          echo "prerelease=$prerelease" >> "$GITHUB_OUTPUT"
+
+  # Everything that a release needs, short of publishing it, so a pull request rehearses it too.
+  release-files:
+    name: Release files
+    needs: [version, windows]
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: genta-windows-x64
+          path: genta-release
+      - name: Add the checksum and the release text
+        env:
+          VERSION: ${{ needs.version.outputs.version }}
+          PRERELEASE: ${{ needs.version.outputs.prerelease }}
+        run: |
+          installer="Genta-Setup-$VERSION.exe"
+          sed "s/{{version}}/$VERSION/g" .github/release-text.md > genta-release/release-text.md
+          cd genta-release
+          sha256sum "$installer" > "$installer.sha256"
+          sha256sum --check "$installer.sha256"
+          {
+            echo "## Release files of v$VERSION"
+            echo
+            echo "Pre-release: $PRERELEASE"
+            echo
+            echo '```'
+            ls -l
+            cat "$installer.sha256"
+            echo '```'
+            echo
+            cat release-text.md
+          } >> "$GITHUB_STEP_SUMMARY"
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: genta-release
+          path: genta-release/
+          if-no-files-found: error
+
   # The one status to require on a branch. `needs` alone would skip it when a job fails, and a
   # skipped check counts as passed.
   gate:
     name: CI
     if: always()
-    needs: [check, test, build, windows]
+    needs: [check, test, build, windows, version, release-files]
     runs-on: ubuntu-24.04
     timeout-minutes: 2
     steps:
-      - run: test "$RESULTS" = "success success success success"
+      - run: test "$RESULTS" = "success success success success success success"
         env:
           RESULTS: ${{ join(needs.*.result, ' ') }}
