@@ -53,8 +53,8 @@ run_one() {
 
   if grep -q '^Model checking completed. No error has been found.' "$out"; then
     got="pass"
-  elif grep -Eq '^Error: Invariant [A-Za-z]+ is violated' "$out"; then
-    got="fails $(sed -nE 's/^Error: Invariant ([A-Za-z]+) is violated.*/\1/p' "$out" | head -1)"
+  elif grep -Eq '^Error: (Invariant|Action property) [A-Za-z]+ is violated' "$out"; then
+    got="fails $(sed -nE 's/^Error: (Invariant|Action property) ([A-Za-z]+) is violated.*/\2/p' "$out" | head -1)"
   else
     got="error"
   fi

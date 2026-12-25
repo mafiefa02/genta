@@ -40,6 +40,7 @@ CONSTANTS
     LooksAtOnce,        \* TRUE: Genta looks after every move of the clock, so it never sleeps
     HasDraft,           \* TRUE: a week is saved first, and publish copies what was saved
     DayLength,          \* how many minutes a day has. 0: nobody mutes a day.
+    HasVolume,          \* TRUE: the user turns the volume to 0 and up again, as often as they like
     ByHand,             \* TRUE: the user rings by hand and presses Stop, as often as they like
     Bug                 \* "none", or the name of one deliberate bug
 
@@ -51,13 +52,16 @@ VARIABLES
     \* The world
     clock, real, speaker,
     \* On disk: the saved schedule, the `engine` row, and the `ring` table
-    draft, live, position, returnTo, mutedOn, ring,
+    draft, live, position, returnTo, mutedOn,
+    audible,    \* TRUE while the volume is above 0. How loud a bell is does not matter here.
+    ring,
     \* In memory: the minute whose bells have their turn since the last look, the bell that Genta is
     \* working on, and TRUE between the write of a mute and the cut of the bell that rings
     minute, ringer, cutting,
     \* Kept for the rules only. Genta never reads them.
     published,  \* the last week that the user published
-    asked,      \* the day that the user muted, until an unmute or a mute of another day
+    asked,      \* the day that the user muted, until an unmute, a mute of another day, or a look at
+                \* an earlier date
     pressedOn,  \* the true days on which the user muted something
     unseen,     \* minutes that the clock reached since the last look
     unseenTrue, \* those of them that the clock showed at their true time
@@ -69,6 +73,9 @@ VARIABLES
     silenced,   \* the minutes that the clock showed on a day that was muted at that time
     mutedRings, \* the rings that were ever recorded as muted
     mutedEarly, \* those of them that were recorded before their true minute
+    turnVolumes,\* the values of `audible` in the turn of the bell in hand, while the clock showed its
+                \* minute, up to the reading
+    quietRings, \* the rings that were recorded as muted in a turn that saw volume 0
     sounded,    \* the rings that made a sound
     twice,      \* TRUE once a ring made a second sound
     wrongBell,  \* TRUE once Genta claimed a bell that was not due
@@ -76,16 +83,16 @@ VARIABLES
     \* Counts that keep the model finite
     clockSets, crashes, publishes
 
-saved  == <<draft, live, position, returnTo, mutedOn>>
+saved  == <<draft, live, position, returnTo, mutedOn, audible>>
 disk   == <<saved, ring>>
 memory == <<minute, ringer, cutting>>
 wishes == <<published, asked, pressedOn>>
 duties == <<unseen, unseenTrue, leftOut, reached, due, trueMinutes, trulyDue, silenced, mutedRings,
             mutedEarly>>
 sounds == <<sounded, twice, early>>
-ghosts == <<wishes, duties, sounds, wrongBell>>
+ghosts == <<wishes, duties, sounds, wrongBell, quietRings>>
 counts == <<clockSets, crashes, publishes>>
-vars   == <<clock, real, speaker, disk, memory, ghosts, counts>>
+vars   == <<clock, real, speaker, disk, memory, ghosts, turnVolumes, counts>>
 
 \* "none" means that the table has no row. Besides these four, a row can be "waiting", "withdrawn",
 \* or "muted". "missed" exists only in a deliberate bug.
@@ -95,6 +102,10 @@ Idle == [step |-> "idle", minute |-> NoMinute, bell |-> 0]
 
 \* The date is what mutes a bell, so the day after a muted day is not muted.
 MutedOn(day, m) == day # NoDay /\ m \div DayLength = day
+
+\* The user mutes only today. So a mute for a day after the one on the clock means that the clock was
+\* wrong then or is wrong now, and it does not count any more.
+UpToToday(day, now) == IF day # NoDay /\ now \div DayLength < day THEN NoDay ELSE day
 
 \* A minute that rang, tried to, or was muted. It never rings again.
 IsOver(rows, m) == \E b \in Bells : rows[m][b] \notin {"none", "waiting", "withdrawn"}
@@ -161,10 +172,21 @@ RecordBells(rows, m, week, now, day) ==
         ELSE IF HasWaiting(rows, m) /\ Bug # "waitingMinuteRefilled" THEN rows[m][b]
         ELSE IF rows[m][b] = "withdrawn" /\ m # now /\ Bug # "missedBecomesMuted" THEN "waiting"
         ELSE IF MutedOn(day, m) \/ (Bug = "muteNeverEnds" /\ day # NoDay) THEN "muted"
+        ELSE IF Bug = "passedAtZeroIsMuted" /\ ~audible /\ m # now THEN "muted"
         ELSE "waiting"]
 
+\* `muteAt` in ringRecord.ts.
+MuteAt(now) ==
+    IF Bug = "laterMuteKept" THEN mutedOn
+    ELSE IF Bug = "pastMuteDropped" /\ ~MutedOn(mutedOn, now) THEN NoDay
+    ELSE UpToToday(mutedOn, now)
+
 CaughtUp(now, day) ==
-    LET rows  == Withdrawn(now)
+    LET rows  == IF Bug = "dropFreesMuted" /\ MuteAt(now) # mutedOn
+                   THEN [m \in Minute |-> [b \in Bells |->
+                           IF Withdrawn(now)[m][b] = "muted" THEN "withdrawn"
+                           ELSE Withdrawn(now)[m][b]]]
+                   ELSE Withdrawn(now)
         after == [m \in Minute |->
                     IF After(now) < m /\ m <= now
                     THEN RecordBells(rows, m, live, now, day)
@@ -177,6 +199,9 @@ CaughtUp(now, day) ==
 CatchUp(now) ==
     /\ position' = now
     /\ returnTo' = IF now = position THEN returnTo ELSE ReturnTo(now)
+
+\* The same `UPDATE` saves the mute. At the minute of the last look, it does not run.
+MuteAfter(now) == IF now = position THEN mutedOn ELSE MuteAt(now)
 
 (***************************************************************************)
 (* The world                                                               *)
@@ -206,7 +231,7 @@ Tick ==
     \* An empty battery leaves the clock years behind, so it never runs up to the old position.
     /\ OnlyFarBack /\ clock # real => clock + 1 < Start - Limit
     /\ ClockMoves(clock + 1, {}, IF HasRealTime THEN real + 1 ELSE real)
-    /\ UNCHANGED <<speaker, disk, memory, wishes, sounds, wrongBell, counts>>
+    /\ UNCHANGED <<speaker, disk, memory, wishes, sounds, wrongBell, quietRings, counts>>
 
 \* Somebody, Windows, or an empty clock battery sets the clock, wrongly or rightly. Of the minutes
 \* that a jump forward passes, only those that the clock never reached before count.
@@ -218,7 +243,7 @@ SetClock ==
          /\ OnlyFarBack => to = real \/ to < Start - Limit
          /\ ClockMoves(to, {m \in Minute \ reached : /\ clock < m /\ m < to
                                                      /\ CountUnseenSetBack \/ position < m}, real)
-    /\ UNCHANGED <<speaker, disk, memory, wishes, sounds, wrongBell, crashes, publishes>>
+    /\ UNCHANGED <<speaker, disk, memory, wishes, sounds, wrongBell, quietRings, crashes, publishes>>
 
 \* At a look, a publish, or a mute, the bells of the published week become due in the minutes that
 \* count. `day` is the muted day after this step. The minutes before it had the day in `asked`.
@@ -265,7 +290,7 @@ CrashAndRestart ==
     /\ ring' = IF Bug # "claimNotFlushed" THEN ring
                ELSE [m \in Minute |-> [b \in Bells |->
                        IF ring[m][b] = "ringing" THEN "waiting" ELSE ring[m][b]]]
-    /\ UNCHANGED <<clock, real, speaker, draft, live, position, returnTo, ghosts, clockSets,
+    /\ UNCHANGED <<clock, real, speaker, draft, live, position, returnTo, audible, ghosts, clockSets,
                    publishes>>
 
 (***************************************************************************)
@@ -277,7 +302,15 @@ SaveDraft ==
     /\ \E week \in Weeks \ {draft} :
          /\ draft' = week
          /\ live' = IF Bug = "saveGoesLive" THEN week ELSE live
-    /\ UNCHANGED <<clock, real, speaker, position, returnTo, mutedOn, ring, memory, ghosts, counts>>
+    /\ UNCHANGED <<clock, real, speaker, position, returnTo, mutedOn, audible, ring, memory, ghosts,
+                   counts>>
+
+\* `setVolume` writes the volume and no ring.
+SetVolume ==
+    /\ HasVolume
+    /\ audible' = ~audible
+    /\ UNCHANGED <<clock, real, speaker, draft, live, position, returnTo, mutedOn, ring, memory, ghosts,
+                   counts>>
 
 \* One transaction: catch up under the old week, then replace the week.
 Publish ==
@@ -290,11 +323,12 @@ Publish ==
          /\ draft' = week
     /\ IF Bug = "publishWithoutCatchUp"
          THEN UNCHANGED <<position, returnTo, ring>>
-         ELSE ring' = CaughtUp(clock, mutedOn) /\ CatchUp(clock)
-    /\ mutedOn' = IF Bug = "publishLiftsMute" THEN NoDay ELSE mutedOn
+         ELSE ring' = CaughtUp(clock, MuteAt(clock)) /\ CatchUp(clock)
+    /\ mutedOn' = IF Bug = "publishLiftsMute" THEN NoDay ELSE MuteAfter(clock)
+    /\ asked' = UpToToday(asked, clock)
     /\ BecomeDue(asked)
-    /\ UNCHANGED <<clock, real, speaker, memory, asked, pressedOn, sounds, wrongBell, clockSets,
-                   crashes>>
+    /\ UNCHANGED <<clock, real, speaker, audible, memory, pressedOn, sounds, wrongBell, quietRings,
+                   clockSets, crashes>>
 
 \* One transaction: catch up under the old mute, mute the bells of this minute that still wait, then
 \* keep the date. An unmute catches up and forgets the date.
@@ -302,7 +336,7 @@ SetMuted ==
     /\ DayLength # 0
     /\ \E on \in BOOLEAN :
          LET day  == IF on THEN clock \div DayLength ELSE NoDay
-             rows == CaughtUp(clock, IF Bug = "muteBeforeCatchUp" THEN day ELSE mutedOn)
+             rows == CaughtUp(clock, IF Bug = "muteBeforeCatchUp" THEN day ELSE MuteAt(clock))
          IN  /\ ring' = [m \in Minute |-> [b \in Bells |->
                     IF on /\ m = clock /\ rows[m][b] = "waiting" /\ Bug # "muteKeepsWaiting"
                       THEN "muted"
@@ -323,7 +357,8 @@ SetMuted ==
              /\ live' = IF ~on /\ Bug = "unmuteGoesLive" THEN draft ELSE live
              /\ BecomeDue(day)
     /\ CatchUp(clock)
-    /\ UNCHANGED <<clock, real, speaker, draft, ringer, published, sounds, wrongBell, counts>>
+    /\ UNCHANGED <<clock, real, speaker, audible, draft, ringer, published, sounds, wrongBell,
+                   quietRings, counts>>
 
 (***************************************************************************)
 (* The loop                                                                *)
@@ -337,12 +372,14 @@ WithoutLeftovers(rows) ==
             IF rows[m][b] = "ringing" THEN "interrupted" ELSE rows[m][b]]]
 
 LookAt(now) ==
-    /\ ring' = WithoutLeftovers(CaughtUp(now, mutedOn))
+    /\ ring' = WithoutLeftovers(CaughtUp(now, MuteAt(now)))
     /\ CatchUp(now)
+    /\ mutedOn' = MuteAfter(now)
+    /\ asked' = UpToToday(asked, clock)
     /\ minute' = now
     /\ BecomeDue(asked)
-    /\ UNCHANGED <<clock, real, speaker, draft, live, mutedOn, ringer, cutting, wishes, sounds,
-                   wrongBell, counts>>
+    /\ UNCHANGED <<clock, real, speaker, draft, live, audible, ringer, cutting, published, pressedOn,
+                   sounds, wrongBell, quietRings, counts>>
 
 Look ==
     \/ LookAt(clock)
@@ -374,9 +411,15 @@ Sound(m, b) ==
     /\ twice' = (twice \/ <<m, b>> \in sounded)
     /\ early' = IF HasRealTime /\ real < m THEN early \cup {<<m, b>>} ELSE early
 
-\* The player's `ready` succeeds, and the clock still shows the minute.
+\* `ringBell` reads the volume and the clock twice: before it readies the player, and after. The first
+\* time changes nothing when the bell may ring, so one step here stands for either time. The code
+\* reads the volume just before the clock, and here that is one step. A change of the volume between
+\* them does the same as one just after them, because no other step that writes a ring reads it.
+
+\* The player's `ready` succeeds, the volume is above 0, and the clock still shows the minute.
 Ready ==
     /\ ringer.step = "ready"
+    /\ audible \/ Bug = "claimAtVolumeZero"
     /\ speaker
     /\ clock = ringer.minute
     /\ IF Bug = "soundBeforeClaim"
@@ -384,7 +427,35 @@ Ready ==
               /\ Sound(ringer.minute, ringer.bell)
          ELSE /\ ringer' = [ringer EXCEPT !.step = "claim"]
               /\ UNCHANGED sounds
-    /\ UNCHANGED <<clock, real, speaker, disk, minute, cutting, wishes, duties, wrongBell, counts>>
+    /\ UNCHANGED <<clock, real, speaker, disk, minute, cutting, wishes, duties, wrongBell, quietRings,
+                   counts>>
+
+\* The volume is 0 and the clock shows the minute.
+FindVolumeZero ==
+    /\ ringer.step = "ready"
+    /\ ~audible
+    /\ clock = ringer.minute \/ Bug = "mutedAfterItsMinute"
+    /\ ringer' = [ringer EXCEPT !.step = "mute"]
+    /\ UNCHANGED <<clock, real, speaker, disk, minute, cutting, ghosts, counts>>
+
+\* `mute` in ringRecord.ts, one UPDATE from `waiting` to `muted`. The volume and the clock may have
+\* changed since the reading.
+MuteRing ==
+    /\ \/ ringer.step = "mute"
+       \/ Bug = "muteTakesRinging" /\ ringer.step = "playing" /\ ~audible
+    /\ LET m    == ringer.minute
+           b    == ringer.bell
+           done == \/ ring[m][b] = "waiting"
+                   \/ Bug = "muteTakesRinging" /\ ring[m][b] = "ringing"
+       IN  /\ ring' = IF done THEN [ring EXCEPT ![m][b] = "muted"] ELSE ring
+           /\ mutedRings' = IF done THEN mutedRings \cup {<<m, b>>} ELSE mutedRings
+           /\ mutedEarly' = IF done /\ HasRealTime /\ real < m /\ <<m, b>> \notin mutedRings
+                              THEN mutedEarly \cup {<<m, b>>} ELSE mutedEarly
+           /\ quietRings' = IF done /\ FALSE \in turnVolumes
+                              THEN quietRings \cup {<<m, b>>} ELSE quietRings
+    /\ ringer' = Idle
+    /\ UNCHANGED <<clock, real, speaker, saved, minute, cutting, wishes, unseen, unseenTrue, leftOut,
+                   reached, due, trueMinutes, trulyDue, silenced, sounds, wrongBell, counts>>
 
 \* Nothing can play, or the minute is over. The ring stays `waiting` and the turn ends.
 LeaveWaiting ==
@@ -406,7 +477,8 @@ Claim ==
                  /\ wrongBell' = (wrongBell \/ b \notin due[m])
             ELSE /\ ringer' = Idle
                  /\ UNCHANGED <<ring, wrongBell>>
-    /\ UNCHANGED <<clock, real, speaker, saved, minute, cutting, wishes, duties, sounds, counts>>
+    /\ UNCHANGED <<clock, real, speaker, saved, minute, cutting, wishes, duties, sounds, quietRings,
+                   counts>>
 
 Finish(state) ==
     /\ ring' = [ring EXCEPT ![ringer.minute][ringer.bell] = state]
@@ -420,7 +492,8 @@ Play ==
               /\ UNCHANGED ring
          ELSE /\ Finish("failed")
               /\ UNCHANGED sounds
-    /\ UNCHANGED <<clock, real, speaker, saved, minute, cutting, wishes, duties, wrongBell, counts>>
+    /\ UNCHANGED <<clock, real, speaker, saved, minute, cutting, wishes, duties, wrongBell, quietRings,
+                   counts>>
 
 \* The sound ends. When its end cannot be written, the row still says `ringing`.
 PlayEnds ==
@@ -476,7 +549,8 @@ Init ==
     /\ clock = Start /\ real = Start /\ position = Start /\ minute = Start
     /\ returnTo = NoMinute
     /\ mutedOn = NoDay /\ asked = NoDay /\ pressedOn = {} /\ cutting = FALSE
-    /\ silenced = {} /\ mutedRings = {} /\ mutedEarly = {}
+    /\ silenced = {} /\ mutedRings = {} /\ mutedEarly = {} /\ quietRings = {} /\ turnVolumes = {}
+    /\ audible = TRUE
     /\ speaker \in BOOLEAN
     /\ live \in Weeks /\ draft = live /\ published = live
     /\ ring = [m \in Minute |-> [b \in Bells |->
@@ -492,17 +566,28 @@ Init ==
     /\ twice = FALSE /\ wrongBell = FALSE
     /\ clockSets = 0 /\ crashes = 0 /\ publishes = 0
 
+\* Kept for the rules, after every step. A reading ends the step "ready", so a later change of the
+\* volume does not count.
+WatchVolume ==
+    turnVolumes' =
+        IF ~HasVolume \/ ringer'.step \in {"idle", "hand"} THEN {}
+        ELSE IF ringer'.step # "ready" THEN turnVolumes
+        ELSE (IF ringer' = ringer THEN turnVolumes ELSE {})
+               \cup (IF clock' = ringer'.minute THEN {audible'} ELSE {})
+
 Next ==
-    \/ Tick \/ SetClock \/ SpeakerChanges \/ CrashAndRestart
-    \/ SaveDraft \/ Publish \/ SetMuted \/ CutForMute \/ Stop \/ RingNow \/ HandEnds
-    \/ Look \/ Pick \/ Ready \/ LeaveWaiting \/ Claim \/ Play \/ PlayEnds
+    /\ \/ Tick \/ SetClock \/ SpeakerChanges \/ CrashAndRestart
+       \/ SaveDraft \/ Publish \/ SetMuted \/ SetVolume \/ CutForMute \/ Stop \/ RingNow \/ HandEnds
+       \/ Look \/ Pick \/ Ready \/ FindVolumeZero \/ MuteRing \/ LeaveWaiting \/ Claim
+       \/ Play \/ PlayEnds
+    /\ WatchVolume
 
 \* Two states that differ only in what no later step reads count as one state for TLC. How a
 \* claimed ring ended is never read again. The speaker is read only while a bell needs it, and it
 \* can change at any time.
 View ==
-    <<clock, real, saved, memory, ghosts, counts,
-      speaker \/ ringer.step \in {"idle", "claim", "hand"},
+    <<clock, real, saved, memory, ghosts, turnVolumes, counts,
+      speaker \/ ringer.step \in {"idle", "claim", "mute", "hand"},
       [m \in Minute |-> [b \in Bells |->
           IF ring[m][b] \in {"rang", "interrupted", "failed"} THEN "over" ELSE ring[m][b]]]>>
 
@@ -517,14 +602,15 @@ NeverTwice == ~twice
 \* For RenamedWeeks, where bell 2 is bell 1 under a new name.
 NeverTwiceUnderANewName == \A m \in Minute : ~({<<m, 1>>, <<m, 2>>} \subseteq sounded)
 
-\* A ring that was ever recorded as muted makes no sound, before that or after it.
+\* A ring that was ever recorded as muted, for either reason, makes no sound, before that or after it.
 MutedNeverSounds == mutedRings \cap sounded = {}
 
 \* The same for RenamedWeeks. A muted bell does not sound under its other name either.
 MutedNeverSoundsUnderANewName ==
     \A m \in Minute : \A b \in {1, 2} : <<m, b>> \in mutedRings => <<m, 3 - b>> \notin sounded
 
-\* Once a mute has done its work, no bell of the muted day rings.
+\* Once a mute has done its work, no bell of the muted day rings. Only an unmute, a mute of another
+\* day, or a look at an earlier date ends the mute.
 SilentWhenMuted ==
     (ringer.step \in {"claimed", "playing"} /\ ~cutting) => ~MutedOn(asked, ringer.minute)
 
@@ -550,8 +636,18 @@ Recorded ==
             \A b \in due[m] : ring[m][b] # "none"
 
 \* The reason is true. A ring says `muted` only when the clock showed its minute while the user had
-\* that day muted.
-MutedMeansMuted == \A r \in mutedRings : r[1] \in silenced
+\* that day muted, or when the volume was 0 in the bell's turn while the clock showed its minute.
+MutedMeansMuted == \A r \in mutedRings : r[1] \in silenced \/ r \in quietRings
+
+\* A bell that was missed stays missed. A ring that is already there becomes `muted` only while the
+\* clock shows its minute, or by the write that follows a reading of volume 0.
+MissedStaysMissed ==
+    [][\A m \in Minute, b \in Bells :
+          (ring[m][b] \in {"waiting", "withdrawn"} /\ ring'[m][b] = "muted") =>
+              m = clock \/ (ringer.step = "mute" /\ ringer.minute = m)]_vars
+
+\* The other way round. A bell that sounds, and later says `rang`, had a volume above 0 in its turn.
+SoundIsHeard == HasVolume /\ ringer.step = "playing" => TRUE \in turnVolumes
 
 \* By the true time. A bell was truly due when the clock showed its minute at the true time, and
 \* the bell was in the published week. Once the clock is right, each of those bells has a row,
@@ -614,16 +710,23 @@ MutedInItsMinute ==
     (HasCaughtUp /\ clock = real /\ ~MutedOn(asked, clock)) =>
         \A b \in trulyDue[clock] : <<clock, b>> \notin mutedEarly
 
-\* Not promised by the design. While the clock is right, only a day on which the user muted is
-\* silent.
+\* While the clock is right, only a day on which the user muted is silent. The design promises it only
+\* when Genta sees an earlier date before the date of a wrong mute really comes, as
+\* SeenBeforeThatDate says.
 MutedOnlyOnItsDay ==
-    (HasCaughtUp /\ clock = real /\ MutedOn(asked, clock)) => clock \div DayLength \in pressedOn
+    (HasCaughtUp /\ clock = real /\ MutedOn(mutedOn, clock)) => clock \div DayLength \in pressedOn
 
 \* Not promised by the design. A mute lasts for the true day on which the user asked for it.
 TrueDayStaysMuted ==
     (/\ HasCaughtUp /\ clock = real /\ asked # NoDay
      /\ clock \div DayLength \in pressedOn) =>
         ~HasWaiting(ring, clock)
+
+\* The price of dropping a mute for a later date. The user mutes the true day and never unmutes it, as
+\* OnlyTrueMutes says, and the day stays silent. The design promises it only while the clock shows no
+\* earlier date.
+MutedDayStaysSilent ==
+    (HasCaughtUp /\ clock = real /\ clock \div DayLength \in pressedOn) => ~HasWaiting(ring, clock)
 
 (***************************************************************************)
 (* Rule 3. Editing changes nothing that rings until the user publishes.    *)
@@ -667,6 +770,16 @@ NeverRingsTheDayAfter ==
 
 NeverPlays == ringer.step # "playing"
 
+\* Bell 2 of a minute rang after volume 0 muted bell 1.
+NeverRingsAfterVolumeZero ==
+    ~\E m \in Minute : <<m, 1>> \in quietRings /\ ring[m][2] = "rang"
+
+\* The user turned the volume up after the reading, and the ring is about to say `muted`.
+NeverMutesBehindTheVolume == ~(ringer.step = "mute" /\ audible)
+
+\* The user turned the volume to 0 after the reading, and the bell sounds at the old volume.
+NeverClaimsBehindTheVolume == ~(ringer.step = "claimed" /\ ~audible)
+
 \* Action constraints, for the configs that show one kind of clock change alone.
 OnlyFarJumps == clockSets' = clockSets \/ clock' < clock - Limit \/ clock + Limit < clock'
 OnlyShortSetBacks == clock - Limit <= clock'
@@ -675,6 +788,27 @@ SoundStartsAtOnce == ringer.step \in {"claim", "claimed"} => clock' = clock
 
 \* The user mutes one day at one time, and can unmute it. This keeps a config small.
 MutesOnce == asked' \notin {asked, NoDay} => silenced = {}
+
+\* TLC still checks the rules in the first state that an action constraint cuts off. The next four are
+\* part of a spec instead, because the rules that they go with may break in that state.
+\*
+\* The user mutes only while the clock is right, and never unmutes. A look at an earlier date may still
+\* drop the mute.
+OnlyTrueMutes ==
+    /\ pressedOn' # pressedOn => clock = real
+    /\ asked # NoDay /\ asked <= clock \div DayLength => asked' # NoDay
+NoEarlierDate == asked # NoDay => asked <= clock' \div DayLength
+
+\* A mute for a date that is still to come is over before that date comes.
+SeenBeforeThatDate ==
+    (asked # NoDay /\ real \div DayLength < asked) => real' \div DayLength < asked
+\* No midnight passes while the clock is wrong.
+RightAtMidnight == clock # real => real' \div DayLength = real \div DayLength
+
+TrueMutesSpec == Init /\ [][Next /\ OnlyTrueMutes]_vars
+TrueMutesNeverBehindSpec == Init /\ [][Next /\ OnlyTrueMutes /\ NoEarlierDate]_vars
+SeenBeforeThatDateSpec == Init /\ [][Next /\ SeenBeforeThatDate]_vars
+RightAtMidnightSpec == Init /\ [][Next /\ RightAtMidnight]_vars
 
 \* Bell 1 ends only by Stop. A scheduled bell gets the turn only from a sound by hand.
 OnlyStopEndsBellOne ==
@@ -700,6 +834,9 @@ SomeWeeks == {
 
 \* A bell in every minute, also in the last one of a day and the first one of the next.
 FullWeek == {[m \in Minute |-> Bells]}
+
+\* One bell, in the last minute of one of two days.
+LastMinuteWeeks == {Week({<<1, 1>>}), Week({<<3, 1>>})}
 
 TwoWeeks == {
     Week({<<1, 1>>, <<1, 2>>, <<2, 1>>}),
