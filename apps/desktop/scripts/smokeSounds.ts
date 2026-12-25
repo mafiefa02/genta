@@ -7,17 +7,27 @@ import { type App, measure, powershell, rendererEnds, userDataDir, waitFor } fro
 import { type SpeakerMeter, switchSpeakers } from "./windowsSpeaker.ts";
 
 // `afinfo` reads this length from the file.
-const BELL_MS = 8490;
+export const BELL_MS = 8490;
 // The file starts and ends with silence.
 const AUDIBLE_MS = 8256;
 export const SPEAKER_LAG_MS = 500;
 const LOUD = Volume.make(100);
 
-export const turnSpeakers = async (meter: SpeakerMeter, on: boolean) => {
+const turnSpeakers = async (meter: SpeakerMeter, on: boolean) => {
   powershell(switchSpeakers(on));
   await waitFor(`the speaker to turn ${on ? "on" : "off"}`, async () =>
     meter.hasSpeaker() === on ? true : undefined,
   );
+};
+
+/** Turns the speakers back on also when the check fails, because the computer outlives it. */
+export const withoutSpeakers = async <A>(meter: SpeakerMeter, check: () => Promise<A>) => {
+  try {
+    await turnSpeakers(meter, false);
+    return await check();
+  } finally {
+    await turnSpeakers(meter, true);
+  }
 };
 
 export const checkSounds = async (app: App, meter: SpeakerMeter | undefined) => {
@@ -99,11 +109,11 @@ export const checkSounds = async (app: App, meter: SpeakerMeter | undefined) => 
     send({ _tag: "Play", sound: null, volume: LOUD });
     await replyIs("Ready");
     await NodeTimersPromises.setTimeout(2000);
-    await turnSpeakers(meter, false);
-    await replyIs("PlayerFailed");
-    send({ _tag: "Ready", sound: null });
-    await replyIs("NoSpeaker");
-    await turnSpeakers(meter, true);
+    await withoutSpeakers(meter, async () => {
+      await replyIs("PlayerFailed");
+      send({ _tag: "Ready", sound: null });
+      await replyIs("NoSpeaker");
+    });
     send({ _tag: "Play", sound: null, volume: LOUD });
     await replyIs("Ready");
     await replyIs("Rang");

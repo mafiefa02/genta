@@ -14,10 +14,10 @@ import {
   waitFor,
 } from "./smokeApp.ts";
 import { commandFromPage, lastUpdate, subscribePage } from "./smokeBridge.ts";
-import { SPEAKER_LAG_MS, turnSpeakers } from "./smokeSounds.ts";
+import { SPEAKER_LAG_MS, withoutSpeakers } from "./smokeSounds.ts";
 import type { SpeakerMeter } from "./windowsSpeaker.ts";
 
-const MINUTE_MS = 60_000;
+export const MINUTE_MS = 60_000;
 // Publishing takes a moment, and the engine opens the player in the minute before a bell.
 const HEAD_START_MS = 15_000;
 // The engine looks at the clock every five seconds.
@@ -35,7 +35,7 @@ const ringsOf = async (app: App, minute: LocalMinute) => {
   return rings.filter((ring) => ring.minute === minute);
 };
 
-const expectRing = async (app: App, { minute, status, problem }: Expected) => {
+export const expectRing = async (app: App, { minute, status, problem }: Expected) => {
   const rings = await ringsOf(app, minute);
   const [ring] = rings;
   if (rings.length !== 1 || ring?.status !== status || ring.problem !== problem) {
@@ -43,7 +43,7 @@ const expectRing = async (app: App, { minute, status, problem }: Expected) => {
   }
 };
 
-const ringBecomes = (app: App, minute: LocalMinute, status: string) =>
+export const ringBecomes = (app: App, minute: LocalMinute, status: string) =>
   waitFor(`the ${minute} bell to be ${status}`, async () =>
     (await ringsOf(app, minute))[0]?.status === status ? true : undefined,
   );
@@ -142,11 +142,12 @@ export const checkBells = async (options: Options) => {
   console.log("ok: a bell that a quit cuts off is interrupted, and does not ring again");
 
   if (meter !== undefined) {
-    await turnSpeakers(meter, false);
-    if (Date.now() >= missed.start) throw new Error("The speaker turned off too late.");
-    const silentSince = Date.now();
-    await sleepUntil(missed.start + MINUTE_MS);
-    await turnSpeakers(meter, true);
+    const silentSince = await withoutSpeakers(meter, async () => {
+      if (Date.now() >= missed.start) throw new Error("The speaker turned off too late.");
+      const since = Date.now();
+      await sleepUntil(missed.start + MINUTE_MS);
+      return since;
+    });
     await NodeTimersPromises.setTimeout(NEXT_LOOK_MS);
     staysSilent(silentSince, "A bell without a speaker");
     await expectRing(app, { minute: missed.minute, status: "missed", problem: "no-speaker" });
