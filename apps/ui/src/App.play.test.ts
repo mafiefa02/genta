@@ -287,9 +287,9 @@ layer(Host, { buildPerTest: true })("App", (it) => {
     it.effect("says that bells are silent at volume 0, and what brings them back", () =>
       Effect.gen(function* () {
         const play = yield* open(STATES.silentVolume());
-        const remedy = Locator.text("Naikkan agar bel berbunyi.");
+        const remedy = Locator.text(/^Naikkan volume agar bel berbunyi\./);
         yield* play.expect(heading).toHaveText("Volume 0, bel senyap");
-        yield* play.expect(remedy).toExist();
+        yield* play.expect(remedy).toHaveCount(1);
         yield* play.expect(row("10.00")).toHaveText(/Lanjut$/);
         yield* play.expect(row("12.00")).toHaveText(/Senyap$/);
         yield* play.expect(row("16.30")).toHaveText(/Senyap$/);
@@ -297,7 +297,9 @@ layer(Host, { buildPerTest: true })("App", (it) => {
         yield* play.expect(alert).toBeAbsent();
         yield* play.click(button("Senyapkan hari ini"));
         yield* play.expect(heading).toHaveText("Volume 0, bel senyap");
-        yield* play.expect(Locator.text("Hari ini juga disenyapkan.")).toExist();
+        yield* play
+          .expect(remedy)
+          .toHaveText("Naikkan volume agar bel berbunyi. Hari ini juga disenyapkan.");
         yield* play.click(button("Batalkan senyap"));
         yield* play.change(slider, "40");
         yield* play.expect(heading).toHaveText("12.00");
@@ -310,7 +312,23 @@ layer(Host, { buildPerTest: true })("App", (it) => {
       Effect.gen(function* () {
         const play = yield* open(STATES.firstSilentVolume());
         yield* play.expect(heading).toHaveText("Belum ada bel");
-        yield* play.expect(Locator.text("Naikkan agar bel berbunyi.")).toExist();
+        yield* play.expect(Locator.text("Naikkan volume agar bel berbunyi.")).toHaveCount(1);
+        yield* play.click(button("Tambah bel"));
+        yield* play.expect(Locator.text("Naikkan volume agar bel berbunyi.")).toHaveCount(1);
+      }),
+    );
+
+    it.effect("still says so when something else takes the place of the headline", () =>
+      Effect.gen(function* () {
+        const volume = Volume.make(0);
+        const play = yield* open(makeFakeGenta(show({ volume, speaker: "absent" })));
+        yield* play.expect(heading).toHaveText("Pengeras suara tidak ditemukan");
+        yield* play.expect(Locator.text("Naikkan volume agar bel berbunyi.")).toHaveCount(1);
+        play.fake.tell(show({ volume, sounding: true }));
+        yield* play.expect(heading).toHaveText("Bel sedang berbunyi");
+        yield* play
+          .expect(Locator.text("Volume 0, bel senyap. Naikkan volume agar bel berbunyi."))
+          .toExist();
       }),
     );
 

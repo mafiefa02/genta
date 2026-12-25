@@ -158,7 +158,11 @@ export const App = AppDef.make({
           .class("flex items-end justify-between gap-5")
           .children(
             ringButton(h, snapshot),
-            h.div.class("w-52").children(volumeSlider(h, model.volume, snapshot)),
+            h.div
+              .class("min-w-52")
+              .children(
+                volumeSlider(h, { held: model.volume, saved: snapshot.volume, isSaid: false }),
+              ),
           ),
       );
   },

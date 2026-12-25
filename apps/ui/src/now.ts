@@ -46,6 +46,8 @@ const nextToday = ({ minute, next, muted, volume }: Snapshot) =>
     ? next
     : null;
 
+const RAISE = "Naikkan volume agar bel berbunyi.";
+
 const canStillRing = ({ today }: Snapshot) => today.some(({ status }) => status === "coming");
 
 /**
@@ -54,13 +56,16 @@ const canStillRing = ({ today }: Snapshot) => today.some(({ status }) => status 
  */
 const headline = (snapshot: Snapshot) => {
   const { minute, next, live, muted, today, volume } = snapshot;
-  if (isEmpty(live)) return { title: "Belum ada bel", detail: null, isOver: true };
+  if (isEmpty(live)) {
+    return { title: "Belum ada bel", detail: volume === 0 ? RAISE : null, isOver: true };
+  }
   const later = next && dayAndTime(minute, next.minute);
   const isMuted = muted && canStillRing(snapshot);
   if (volume === 0) {
     return {
       title: "Volume 0, bel senyap",
-      detail: isMuted ? "Hari ini juga disenyapkan." : null,
+      // The line break shows below the headline, and is a space everywhere else.
+      detail: isMuted ? `${RAISE}\nHari ini juga disenyapkan.` : RAISE,
       isOver: false,
     };
   }
@@ -136,16 +141,23 @@ export const ringButton = AppDef.fragment((h, { sounding, speaker, volume }: Sna
 
 const readVolume = (value: string) => Volume.make(Number(value));
 
-/** `held` is where the user holds the slider, before Genta has taken it over. */
-export const volumeSlider = AppDef.fragment((h, held: Volume | null, snapshot: Snapshot) => {
-  const volume = held ?? snapshot.volume;
-  const isSilent = snapshot.volume === 0;
+type Slider = {
+  /** Where the user holds the slider, before Genta has taken it over. */
+  readonly held: Volume | null;
+  readonly saved: Volume;
+  /** Whether the headline already says what volume 0 does. */
+  readonly isSaid: boolean;
+};
+
+export const volumeSlider = AppDef.fragment((h, { held, saved, isSaid }: Slider) => {
+  const volume = held ?? saved;
+  const hasNote = saved === 0 && !isSaid;
   return h.div.children(
-    isSilent &&
+    hasNote &&
       h.p
         .id("volume-note")
-        .class("mt-1 text-sm text-muted-foreground")
-        .children("Naikkan agar bel berbunyi."),
+        .class("mt-1 text-sm whitespace-nowrap text-muted-foreground")
+        .children(RAISE),
     h.label.class("flex h-8 items-center gap-2.5 text-muted-foreground").children(
       "Volume",
       h.input
@@ -154,7 +166,7 @@ export const volumeSlider = AppDef.fragment((h, held: Volume | null, snapshot: S
           min: "0",
           max: "100",
           "aria-valuetext": `${volume}%`,
-          "aria-describedby": isSilent ? "volume-note" : undefined,
+          "aria-describedby": hasNote ? "volume-note" : undefined,
         })
         .class("volume")
         .style({ "--volume": `${volume}%` })
@@ -295,7 +307,7 @@ const middle = AppDef.fragment((h, model: AppModel, snapshot: Snapshot) => {
   }
   return centered.children(
     h.h1.class("headline").children(title),
-    detail !== null && h.p.class("mt-2.5").children(detail),
+    detail !== null && h.p.class("mt-2.5 whitespace-pre-line").children(detail),
     alerts,
   );
 });
@@ -326,7 +338,11 @@ export const nowPanel = AppDef.fragment((h, model: AppModel, snapshot: Snapshot)
               Icon(h, snapshot.muted ? "soundOn" : "soundOff"),
               snapshot.muted ? "Batalkan senyap" : "Senyapkan hari ini",
             ),
-        volumeSlider(h, model.volume, snapshot),
+        volumeSlider(h, {
+          held: model.volume,
+          saved: snapshot.volume,
+          isSaid: trouble(model) === null,
+        }),
       ),
     ),
 );
