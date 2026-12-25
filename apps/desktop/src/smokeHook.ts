@@ -11,12 +11,12 @@ import { LocalDate, LocalMinute } from "./bells/localTime.ts";
 import { type RecordError, RingRecord } from "./bells/ringRecord.ts";
 import { DayPlan, Schedule } from "./bells/schedule.ts";
 import { Schedules } from "./bells/schedules.ts";
-import { Sound, SoundPlayer } from "./bells/soundPlayer.ts";
+import { Sound, SoundPlayer, Volume } from "./bells/soundPlayer.ts";
 
 const Command = Schema.Union([
   Schema.TaggedStruct("Warm", {}),
   Schema.TaggedStruct("Ready", { sound: Sound }),
-  Schema.TaggedStruct("Play", { sound: Sound }),
+  Schema.TaggedStruct("Play", { sound: Sound, volume: Volume }),
   Schema.TaggedStruct("Stop", {}),
   Schema.TaggedStruct("Publish", { plan: DayPlan, schedule: Schedule }),
   Schema.TaggedStruct("Clock", {}),
@@ -103,7 +103,7 @@ export const answerSmokeChecks = Effect.fn("answerSmokeChecks")(function* <
       case "Play": {
         const sound = yield* player.ready(command.sound);
         yield* reply("Ready");
-        yield* command._tag === "Ready" ? Effect.never : sound.play;
+        yield* command._tag === "Ready" ? Effect.never : sound.play(command.volume);
         return "Rang";
       }
       case "ReadTrayMenu": {

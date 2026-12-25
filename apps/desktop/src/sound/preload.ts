@@ -1,7 +1,8 @@
 /// <reference lib="dom" />
 import { ipcRenderer } from "electron";
 
-// Only the type, because importing Effect would load it into the window too.
+// Only the types, because importing Effect would load it into the window too.
+import type { Volume } from "../bells/soundPlayer.ts";
 import type { SoundEvent } from "./soundEvent.ts";
 
 const report = (event: SoundEvent) => ipcRenderer.send("sound", event);
@@ -26,7 +27,8 @@ const load = async () => {
     // Chromium plays on in silence when the speaker goes away, and still reports the end.
     hasSpeaker().then((present) => report({ _tag: present ? "Ended" : "NoSpeaker" }), reportBroken);
   });
-  ipcRenderer.on("play", () => {
+  ipcRenderer.on("play", (_event, volume: Volume) => {
+    audio.volume = volume / 100;
     audio.play().catch(reportBroken);
   });
 };

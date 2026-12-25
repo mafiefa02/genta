@@ -2,7 +2,7 @@ import * as NodeFS from "node:fs";
 import * as NodePath from "node:path";
 import * as NodeTimersPromises from "node:timers/promises";
 
-import { SoundFile } from "../src/bells/soundPlayer.ts";
+import { SoundFile, Volume } from "../src/bells/soundPlayer.ts";
 import { type App, measure, powershell, rendererEnds, userDataDir, waitFor } from "./smokeApp.ts";
 import { type SpeakerMeter, switchSpeakers } from "./windowsSpeaker.ts";
 
@@ -11,6 +11,7 @@ const BELL_MS = 8490;
 // The file starts and ends with silence.
 const AUDIBLE_MS = 8256;
 export const SPEAKER_LAG_MS = 500;
+const LOUD = Volume.make(100);
 
 export const turnSpeakers = async (meter: SpeakerMeter, on: boolean) => {
   powershell(switchSpeakers(on));
@@ -44,7 +45,7 @@ export const checkSounds = async (app: App, meter: SpeakerMeter | undefined) => 
 
   send({ _tag: "Warm" });
   await replyIs("Warm");
-  const asked = send({ _tag: "Play", sound: null });
+  const asked = send({ _tag: "Play", sound: null, volume: LOUD });
   const started = await replyIs("Ready");
   const played = (await replyIs("Rang")) - started;
   if (played < BELL_MS - 100 || played > BELL_MS + 1500) {
@@ -74,7 +75,7 @@ export const checkSounds = async (app: App, meter: SpeakerMeter | undefined) => 
   staysSilent(refused, "An unplayable sound");
   console.log("ok: a missing file, a damaged file, and a path are refused without a sound");
 
-  const interrupted = send({ _tag: "Play", sound: SoundFile.make("Bel #1 50%.mp3") });
+  const interrupted = send({ _tag: "Play", sound: SoundFile.make("Bel #1 50%.mp3"), volume: LOUD });
   await replyIs("Ready");
   await NodeTimersPromises.setTimeout(2000);
   if (meter !== undefined && meter.firstSoundAfter(interrupted) === undefined) {
@@ -86,8 +87,16 @@ export const checkSounds = async (app: App, meter: SpeakerMeter | undefined) => 
   staysSilent(stopped + SPEAKER_LAG_MS, "An interrupted bell");
   console.log("ok: an interrupt stops a sound from the sounds folder");
 
+  const muffled = send({ _tag: "Play", sound: null, volume: Volume.make(0) });
+  await replyIs("Ready");
+  await NodeTimersPromises.setTimeout(2000);
+  staysSilent(muffled, "A bell at volume 0");
+  send({ _tag: "Stop" });
+  await replyIs("Interrupted");
+  console.log("ok: a bell at volume 0 makes no sound");
+
   if (meter !== undefined) {
-    send({ _tag: "Play", sound: null });
+    send({ _tag: "Play", sound: null, volume: LOUD });
     await replyIs("Ready");
     await NodeTimersPromises.setTimeout(2000);
     await turnSpeakers(meter, false);
@@ -95,7 +104,7 @@ export const checkSounds = async (app: App, meter: SpeakerMeter | undefined) => 
     send({ _tag: "Ready", sound: null });
     await replyIs("NoSpeaker");
     await turnSpeakers(meter, true);
-    send({ _tag: "Play", sound: null });
+    send({ _tag: "Play", sound: null, volume: LOUD });
     await replyIs("Ready");
     await replyIs("Rang");
     console.log("ok: a lost speaker fails the bell, and one that returns works again");

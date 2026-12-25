@@ -13,6 +13,12 @@ export type SoundFile = typeof SoundFile.Type;
 export const Sound = Schema.NullOr(SoundFile);
 export type Sound = typeof Sound.Type;
 
+/** Genta's own volume, in percent. Windows has another one on top of it. */
+export const Volume = Schema.Int.check(Schema.isBetween({ minimum: 0, maximum: 100 })).pipe(
+  Schema.brand("Volume"),
+);
+export type Volume = typeof Volume.Type;
+
 export class NoSpeaker extends Schema.TaggedError<NoSpeaker>()("NoSpeaker", {}) {}
 
 export class SoundUnplayable extends Schema.TaggedError<SoundUnplayable>()("SoundUnplayable", {
@@ -25,7 +31,7 @@ export class PlayerFailed extends Schema.TaggedError<PlayerFailed>()("PlayerFail
 
 export type ReadySound = {
   /** Plays the sound to its end. An interrupt stops the sound. */
-  readonly play: Effect.Effect<void, PlayerFailed>;
+  readonly play: (volume: Volume) => Effect.Effect<void, PlayerFailed>;
 };
 
 /** Bells and previews both play through it, so a preview proves that the bell can play. */

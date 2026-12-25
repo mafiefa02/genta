@@ -21,6 +21,7 @@ import {
 import { BellEngine } from "./bellEngine.ts";
 import { addDays, LocalDate } from "./localTime.ts";
 import { RingRecord } from "./ringRecord.ts";
+import { Volume } from "./soundPlayer.ts";
 
 /** The rings of a date as the screens show them, such as `06:45 rang`. */
 const rings = Effect.fnUntraced(function* (date: string) {
@@ -996,6 +997,20 @@ layer(NodeServices.layer)("BellEngine", (it) => {
         yield* TestClock.adjust("10 seconds");
         assert.deepStrictEqual(yield* rings(MONDAY), ["06:45 missed no-speaker"]);
       }).pipe(runGenta);
+    }),
+  );
+
+  it.effect("plays every bell at the volume that is set when it rings", () =>
+    Effect.gen(function* () {
+      const { computer, runGenta } = yield* makeComputer(JAKARTA, `${MONDAY} 06:44`);
+      yield* Effect.gen(function* () {
+        yield* publish({ monday: [bell("06:45"), bell("06:47"), bell("06:49")] });
+        yield* TestClock.adjust("2 minutes");
+        yield* (yield* RingRecord).setVolume(Volume.make(35));
+        yield* TestClock.adjust("2 minutes");
+      }).pipe(runGenta);
+      yield* TestClock.adjust("2 minutes").pipe(runGenta);
+      assert.deepStrictEqual(computer.volumes, [100, 35, 35]);
     }),
   );
 });

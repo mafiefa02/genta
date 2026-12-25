@@ -14,6 +14,7 @@ import {
   type Sound,
   SoundPlayer,
   SoundUnplayable,
+  type Volume,
 } from "../bells/soundPlayer.ts";
 import { SoundEvent } from "./soundEvent.ts";
 
@@ -84,21 +85,22 @@ const ready = Effect.fn("SoundPlayer.ready")(function* (sound: Sound) {
   if (first._tag === "NoSpeaker") return yield* new NoSpeaker();
   if (first._tag === "Broken") return yield* new SoundUnplayable({ cause: first.reason });
 
-  const play = Effect.suspend(() => {
-    if (window.isDestroyed()) {
-      return Effect.fail(new PlayerFailed({ cause: "The sound window is closed." }));
-    }
-    window.webContents.send("play");
-    return nextEvent.pipe(
-      Effect.repeat({ while: (event) => event._tag === "Playing" }),
-      Effect.flatMap((event) =>
-        event._tag === "Ended" ? Effect.void : Effect.fail(new PlayerFailed({ cause: event })),
-      ),
+  const play = (volume: Volume) =>
+    Effect.suspend(() => {
+      if (window.isDestroyed()) {
+        return Effect.fail(new PlayerFailed({ cause: "The sound window is closed." }));
+      }
+      window.webContents.send("play", volume);
+      return nextEvent.pipe(
+        Effect.repeat({ while: (event) => event._tag === "Playing" }),
+        Effect.flatMap((event) =>
+          event._tag === "Ended" ? Effect.void : Effect.fail(new PlayerFailed({ cause: event })),
+        ),
+      );
+    }).pipe(
+      // Without the window there is no sound, even when its page no longer answers.
+      Effect.onInterrupt(() => Effect.sync(() => window.destroy())),
     );
-  }).pipe(
-    // Without the window there is no sound, even when its page no longer answers.
-    Effect.onInterrupt(() => Effect.sync(() => window.destroy())),
-  );
   return { play };
 });
 

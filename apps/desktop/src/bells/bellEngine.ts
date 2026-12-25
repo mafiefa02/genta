@@ -86,12 +86,13 @@ export class BellEngine extends Context.Service<
           return;
         }
         const { play, problem } = prepared.success;
+        const volume = yield* record.volume;
         if ((yield* clock.minute) !== ring.minute) return;
 
         yield* Effect.uninterruptibleMask((restore) =>
           Effect.gen(function* () {
             if (!(yield* record.claim(ring, problem))) return;
-            const state = yield* restore(play).pipe(
+            const state = yield* restore(play(volume)).pipe(
               Effect.matchCauseEffect({
                 onSuccess: () => Effect.succeed("rang" as const),
                 onFailure: (cause) =>

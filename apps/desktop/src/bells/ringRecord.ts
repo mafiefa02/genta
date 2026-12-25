@@ -23,7 +23,7 @@ import {
 } from "./localTime.ts";
 import { type Bell, type ScheduleId, Week } from "./schedule.ts";
 import { Schedules } from "./schedules.ts";
-import { Sound } from "./soundPlayer.ts";
+import { Sound, Volume } from "./soundPlayer.ts";
 
 const HISTORY_DAYS = 31;
 const LAST_TIME = LocalTime.make("23:59");
@@ -60,6 +60,7 @@ const EngineRow = Schema.Struct({
   position: Schema.NullOr(LocalMinute),
   /** The position before the clock jumped by more than `HISTORY_DAYS`. */
   return_to: Schema.NullOr(LocalMinute),
+  volume: Volume,
 });
 
 type ComingBell = Pick<Bell, "name" | "sound"> & { readonly minute: LocalMinute };
@@ -125,6 +126,9 @@ export class RingRecord extends Context.Service<
     readonly publish: (
       id: ScheduleId,
     ) => Effect.Effect<void, RecordError | Cause.NoSuchElementError>;
+    /** Every sound that starts from now on plays at it. */
+    readonly volume: Effect.Effect<Volume, RecordError>;
+    readonly setVolume: (volume: Volume) => Effect.Effect<void, SqlError.SqlError>;
     readonly day: (date: LocalDate) => Effect.Effect<Day, RecordError>;
   }
 >()("genta/bells/RingRecord") {
@@ -138,7 +142,7 @@ export class RingRecord extends Context.Service<
       const readEngine = SqlSchema.findOne({
         Request: Schema.Void,
         Result: EngineRow,
-        execute: () => sql`SELECT live_week, position, return_to FROM engine`,
+        execute: () => sql`SELECT * FROM engine`,
       })().pipe(Effect.catchTags({ NoSuchElementError: Effect.die }));
 
       const ringsOf = SqlSchema.findAll({
@@ -272,6 +276,9 @@ export class RingRecord extends Context.Service<
           const week = yield* encodeWeek(yield* schedules.week(id));
           yield* sql`UPDATE engine SET live_week = ${week}`;
         }, sql.withTransaction),
+
+        volume: Effect.map(readEngine, ({ volume }) => volume),
+        setVolume: (volume) => sql`UPDATE engine SET volume = ${volume}`,
 
         day: Effect.fn("RingRecord.day")(function* (date) {
           const now = yield* clock.minute;

@@ -20,6 +20,7 @@ import {
   SoundFile,
   SoundPlayer,
   SoundUnplayable,
+  type Volume,
 } from "./bells/soundPlayer.ts";
 
 const BUILT_IN = "built-in";
@@ -46,6 +47,8 @@ export const makeComputer = Effect.fnUntraced(function* (zone: string, wallClock
     /** Every sound that started, with the minute that the wall clock showed. */
     heard: new Array<string>(),
     cut: new Array<string>(),
+    /** The volume of every sound that started. */
+    volumes: new Array<number>(),
     warmed: new Array<string>(),
     asked: new Array<string>(),
   };
@@ -55,8 +58,9 @@ export const makeComputer = Effect.fnUntraced(function* (zone: string, wallClock
     zone: Effect.sync(() => DateTime.zoneMakeNamedUnsafe(computer.zone)),
   });
 
-  const play = Effect.fn("computer.play")(function* (sound: Sound) {
+  const play = Effect.fn("computer.play")(function* (sound: Sound, volume: Volume) {
     const name = sound ?? BUILT_IN;
+    computer.volumes.push(volume);
     computer.heard.push(`${yield* clock.minute} ${name}`);
     yield* computer.playerBreaks
       ? new PlayerFailed({ cause: "The window closed" })
@@ -80,7 +84,7 @@ export const makeComputer = Effect.fnUntraced(function* (zone: string, wallClock
       if (computer.unplayable.has(sound)) {
         return yield* new SoundUnplayable({ cause: "The file is damaged" });
       }
-      return { play: play(sound) };
+      return { play: (volume) => play(sound, volume) };
     }),
   });
 
