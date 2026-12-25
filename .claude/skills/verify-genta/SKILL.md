@@ -35,7 +35,7 @@ On Windows, the `Windows` job in `.github/workflows/ci.yml` builds the installer
 node apps/desktop/scripts/smoke.ts --executable "$env:LOCALAPPDATA\Programs\genta\Genta.exe" --pictures "$env:RUNNER_TEMP\pictures"
 ```
 
-Do not run this command on a computer that someone uses. It turns the speakers off and on, changes the time zone and the light or dark mode, and removes and rewrites Genta's login entry. It restores the speakers, the time zone, and the mode, also after a failed check.
+Do not run this command on a computer that someone uses. It turns the speakers off and on, moves the mouse, changes the time zone and the light or dark mode, puts Genta's icon on the taskbar, and removes and rewrites Genta's login entry. It restores the speakers, the time zone, and the mode, also after a failed check.
 
 ## Doctor
 
@@ -87,7 +87,7 @@ Run it with `node <script>` from `apps/desktop`. `app.send` takes every command 
 
 - Keep the whole output. Each `ok:` line names one proven behavior, and the table at the end has the memory of each state. In CI the table is also in the job summary.
 - A bell needs two proofs: the speaker meter heard it in its minute, and the record says `rang`. Silence also needs two: the meter heard nothing, and the record says why.
-- `--pictures <folder>` saves the screen in each state, in light and dark. On Windows, a file that ends in `-window` shows the whole window with its title bar. CI uploads them as `genta-screen-pictures`. Look at them, because no check judges how the screen looks.
+- `--pictures <folder>` saves the screen in each state, in light and dark. On Windows, a file that ends in `-window` shows the whole window with its title bar, and `tray-menu` shows the open menu of the tray icon. CI uploads them as `genta-screen-pictures`. Look at them, because no check judges how the screen looks.
 - The meter exists only on Windows. On macOS, report the record alone, and say that no sound was measured.
 - When you add a behavior, add its check to the harness, and make it fail once by breaking the code.
 

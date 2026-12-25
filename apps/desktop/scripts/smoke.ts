@@ -1,7 +1,7 @@
 // Without options this runs the built app unpackaged. `--executable <Genta.exe>` runs an installed
 // one, `--pictures <folder>` saves pictures, and switches after `--` go to Chromium. On Windows it
-// switches the speakers, the time zone, light and dark mode, and Genta's login entry, so run it only
-// where nobody needs them, as in CI.
+// switches the speakers, the time zone, light and dark mode, and Genta's login entry, and it moves the
+// mouse, so run it only where nobody needs them, as in CI.
 import * as NodeFS from "node:fs";
 import * as NodePath from "node:path";
 

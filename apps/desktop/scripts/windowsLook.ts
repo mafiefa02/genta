@@ -19,6 +19,16 @@ Set-ItemProperty -Path '${PERSONALIZE}' -Name AppsUseLightTheme -Type DWord -Val
   return () => set(before === "" ? "1" : before);
 };
 
+/** Takes a picture of everything on the main screen, with its taskbar and open menus. */
+export const saveScreenPicture = (file: string) =>
+  powershell(`
+$ErrorActionPreference = 'Stop'
+Add-Type -AssemblyName System.Drawing, System.Windows.Forms
+$size = [System.Windows.Forms.Screen]::PrimaryScreen.Bounds.Size
+$picture = New-Object System.Drawing.Bitmap $size.Width, $size.Height
+[System.Drawing.Graphics]::FromImage($picture).CopyFromScreen(0, 0, 0, 0, $size)
+$picture.Save('${file}', [System.Drawing.Imaging.ImageFormat]::Png)`);
+
 /** Takes a picture of the whole window, with its title bar, also when another window covers it. */
 export const saveWindowPicture = (pid: number, file: string) =>
   powershell(`

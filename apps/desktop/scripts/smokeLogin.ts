@@ -1,8 +1,9 @@
 import * as NodeTimersPromises from "node:timers/promises";
 
-import { type App, executable, waitFor } from "./smokeApp.ts";
+import { type App, executable, savePicture, waitFor } from "./smokeApp.ts";
 import { disableLoginEntry, readLoginEntry } from "./windowsLogin.ts";
-import { rightClickTray } from "./windowsTray.ts";
+import { saveScreenPicture } from "./windowsLook.ts";
+import { rightClickTray, showTrayIcon } from "./windowsTray.ts";
 
 const LABEL = "Jalankan saat Windows dimulai";
 
@@ -22,14 +23,23 @@ const expectCheckbox = async (app: App, checked: boolean) => {
   }
 };
 
-/** Windows can refuse to bring Genta to the front, and Electron then opens no menu. */
+/** The taskbar moves its icons when one is added, so a first click can miss. */
 const openMenu = async (app: App) => {
   const { timesOpened } = await readCheckbox(app);
-  await waitFor("the tray menu to open after a right click", async () => {
-    rightClickTray(app.pid);
-    await NodeTimersPromises.setTimeout(500);
-    return (await readCheckbox(app)).timesOpened > timesOpened ? true : undefined;
-  });
+  showTrayIcon();
+  await NodeTimersPromises.setTimeout(2000);
+  let clicked = "nowhere";
+  try {
+    await waitFor("the tray menu to open after a right click", async () => {
+      clicked = rightClickTray(app.pid);
+      await NodeTimersPromises.setTimeout(1000);
+      // Before the read, which closes the menu.
+      savePicture("tray-menu", saveScreenPicture);
+      return (await readCheckbox(app)).timesOpened > timesOpened ? true : undefined;
+    });
+  } catch (cause) {
+    throw new Error(`No tray menu opened. The last right click was at ${clicked}.`, { cause });
+  }
 };
 
 const clickCheckbox = async (app: App, wanted: boolean) => {
