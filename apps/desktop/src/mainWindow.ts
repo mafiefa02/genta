@@ -6,6 +6,8 @@ import * as Electron from "electron";
 // oxlint-disable-next-line effecttsgo/node-builtin-import -- Electron takes plain Node paths.
 import * as NodePath from "node:path";
 
+import { makeConnectWindow } from "./screen/connectWindow.ts";
+
 class PageLoadError extends Schema.TaggedError<PageLoadError>()("PageLoadError", {
   cause: Schema.Defect(),
 }) {}
@@ -26,7 +28,12 @@ const createWindow = () => {
     minHeight: 560,
     show: false,
     backgroundColor: background(),
-    webPreferences: { sandbox: true, contextIsolation: true, nodeIntegration: false },
+    webPreferences: {
+      preload: NodePath.join(__dirname, "screen/preload.cjs"),
+      sandbox: true,
+      contextIsolation: true,
+      nodeIntegration: false,
+    },
   });
   window.once("ready-to-show", () => window.show());
   // A normal close takes a moment, and an "open" in that moment would focus a dying window.
@@ -41,6 +48,7 @@ const createWindow = () => {
 };
 
 export const makeMainWindow = Effect.gen(function* () {
+  const connect = yield* makeConnectWindow;
   const devUrl = yield* Config.option(Config.String("GENTA_UI_DEV_URL"));
   let current: Electron.BrowserWindow | undefined;
   yield* Effect.addFinalizer(() => Effect.sync(() => current?.destroy()));
@@ -66,6 +74,7 @@ export const makeMainWindow = Effect.gen(function* () {
     }
     const window = createWindow();
     current = window;
+    connect(window);
     window.once("closed", () => {
       current = undefined;
     });

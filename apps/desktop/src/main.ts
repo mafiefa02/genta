@@ -58,10 +58,12 @@ const main = Effect.gen(function* () {
   );
   if (Exit.isFailure(engine)) yield* Effect.logError(engine.cause);
 
-  const mainWindow = yield* makeMainWindow;
+  // Without an engine, a window would look as if Genta worked.
+  const showGenta = Exit.isSuccess(engine)
+    ? (yield* Effect.provideContext(makeMainWindow, engine.value)).open
+    : explainNoBells;
   const run = yield* FiberSet.makeRuntime();
-  // A window would look as if Genta worked.
-  const open = () => void run(Exit.isSuccess(engine) ? mainWindow.open : explainNoBells);
+  const open = () => void run(showGenta);
   Electron.app.on("second-instance", (_event, argv) => {
     if (!argv.includes(START_IN_TRAY)) open();
   });
