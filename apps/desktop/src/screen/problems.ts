@@ -121,3 +121,16 @@ export const aboutFailing = (since: DateTime.DateTime): Complaint => {
     detail: `Bel mungkin tidak berbunyi sejak ${start}. ${RESTART}`,
   };
 };
+
+/** The bells cannot be opened at all. The tray says it, and `explainNoBells` in a dialog. */
+export const NO_BELLS: Complaint = {
+  title: "Genta tidak dapat membunyikan bel.",
+  detail: "Data bel tidak dapat dibuka, sehingga tidak ada bel yang akan berbunyi.",
+};
+
+/** What the tray icon says on hover. Windows cuts it after 127 characters. */
+export const tooltipOf = (trouble: Complaint | null) =>
+  trouble === null
+    ? "Genta"
+    : // A title is a headline, so some have no full stop.
+      `Genta\n${trouble.title.replace(/\.?$/, ".")} ${trouble.detail}`;

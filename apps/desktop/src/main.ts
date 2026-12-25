@@ -11,6 +11,8 @@ import { explainNoBells } from "./explainNoBells.ts";
 import { followTimeZone } from "./followTimeZone.ts";
 import { toggleHardwareAcceleration } from "./hardwareAcceleration.ts";
 import { makeMainWindow } from "./mainWindow.ts";
+import { makeNotifications } from "./notifications.ts";
+import { NO_BELLS } from "./screen/problems.ts";
 import { readSettings } from "./settings.ts";
 import { answerSmokeChecks } from "./smokeHook.ts";
 import { soundPlayerLive } from "./sound/soundPlayerLive.ts";
@@ -22,6 +24,7 @@ import {
 } from "./startAtLogin.ts";
 import { startEngine } from "./startEngine.ts";
 import { makeTray } from "./tray.ts";
+import { watchTroubles } from "./watchTroubles.ts";
 
 // Windows ties the taskbar and notifications to the installed app by this id, so it equals
 // `appId` in electron-builder.ts.
@@ -67,14 +70,25 @@ const main = Effect.gen(function* () {
   Electron.app.on("second-instance", (_event, argv) => {
     if (!argv.includes(START_IN_TRAY)) open();
   });
-  const { tray, menu } = yield* makeTray({
+  const { tray, menu, showTrouble, readTooltip } = yield* makeTray({
     hardwareAcceleration,
     open,
     onToggleAcceleration: (item) => void run(toggleHardwareAcceleration(settingsFile, item)),
     onToggleStartAtLogin: (item) => void run(toggleStartAtLogin(settingsFile, item)),
   });
+  const { warn, shown } = makeNotifications({
+    open,
+    onFailure: (reason) => void run(Effect.logError("The system refused a notification.", reason)),
+  });
+  if (Exit.isSuccess(engine)) {
+    yield* Effect.forkScoped(
+      Effect.provideContext(watchTroubles({ warn, show: showTrouble }), engine.value),
+    );
+  } else {
+    showTrouble(NO_BELLS);
+  }
   if (Exit.isFailure(engine) || !process.argv.includes(START_IN_TRAY)) open();
-  yield* answerSmokeChecks({ engine, tray, menu });
+  yield* answerSmokeChecks({ engine, tray, menu, readTooltip, notifications: shown });
   yield* holdUntilQuit;
 }).pipe(
   // oxlint-disable-next-line effecttsgo/strict-effect-provide -- this is the entry point

@@ -10,6 +10,7 @@ import { LocalClock } from "./bells/localClock.ts";
 import { LocalDate, LocalMinute } from "./bells/localTime.ts";
 import { type RecordError, RingRecord } from "./bells/ringRecord.ts";
 import { Sound, SoundPlayer, Volume } from "./bells/soundPlayer.ts";
+import type { makeNotifications } from "./notifications.ts";
 import { snapshotsTaken } from "./screen/windowLink.ts";
 
 const Command = Schema.Union([
@@ -20,8 +21,10 @@ const Command = Schema.Union([
   Schema.TaggedStruct("Clock", {}),
   Schema.TaggedStruct("Report", { date: LocalDate }),
   Schema.TaggedStruct("CountSnapshots", {}),
-  Schema.TaggedStruct("ReadTrayMenu", {}),
+  Schema.TaggedStruct("ReadTray", {}),
   Schema.TaggedStruct("ClickTrayMenu", { label: Schema.String }),
+  Schema.TaggedStruct("ReadNotifications", {}),
+  Schema.TaggedStruct("ClickNotification", { title: Schema.String }),
 ]);
 export type SmokeCommand = typeof Command.Type;
 const decodeCommand = Schema.decodeUnknownEffect(Command);
@@ -45,9 +48,17 @@ export const SmokeReply = Schema.Union([
     ),
   }),
   Schema.TaggedStruct("Snapshots", { taken: Schema.Finite }),
-  Schema.TaggedStruct("TrayMenu", {
+  Schema.TaggedStruct("Tray", {
+    tooltip: Schema.String,
+    /** The visible ones, from top to bottom. */
     items: Schema.Array(Schema.Struct({ label: Schema.String, checked: Schema.Boolean })),
     timesOpened: Schema.Finite,
+  }),
+  Schema.TaggedStruct("Notifications", {
+    /** Those that Genta has not taken away, from old to new. */
+    kept: Schema.Array(
+      Schema.Struct({ title: Schema.String, body: Schema.String, outcome: Schema.String }),
+    ),
   }),
 ]);
 export type SmokeReply = typeof SmokeReply.Type;
@@ -61,6 +72,8 @@ type HookOptions<E> = {
   readonly engine: Effect.Effect<Context.Context<EngineServices>, E>;
   readonly tray: Pick<Electron.Tray, "closeContextMenu">;
   readonly menu: Pick<Electron.Menu, "items" | "on">;
+  readonly readTooltip: () => string;
+  readonly notifications: ReturnType<typeof makeNotifications>["shown"];
 };
 
 /**
@@ -69,7 +82,7 @@ type HookOptions<E> = {
  */
 export const answerSmokeChecks = Effect.fn("answerSmokeChecks")(function* <
   E extends { readonly _tag: string },
->({ engine, tray, menu }: HookOptions<E>) {
+>({ engine, tray, menu, readTooltip, notifications }: HookOptions<E>) {
   if (process.send === undefined) return;
   const player = yield* SoundPlayer;
   const run = yield* FiberHandle.makeRuntime<never>();
@@ -109,13 +122,28 @@ export const answerSmokeChecks = Effect.fn("answerSmokeChecks")(function* <
         const { count } = yield* Metric.value(snapshotsTaken);
         return { _tag: "Snapshots" as const, taken: count };
       }
-      case "ReadTrayMenu": {
-        const items = menu.items.map(({ label, checked }) => ({ label, checked }));
+      case "ReadTray": {
+        const items = menu.items
+          .filter(({ visible }) => visible)
+          .map(({ label, checked }) => ({ label, checked }));
         tray.closeContextMenu();
-        return { _tag: "TrayMenu" as const, items, timesOpened };
+        return { _tag: "Tray" as const, tooltip: readTooltip(), items, timesOpened };
       }
       case "ClickTrayMenu":
         menu.items.find(({ label }) => label === command.label)?.click();
+        return "Clicked";
+      case "ReadNotifications": {
+        const kept = notifications.map(({ notification: { title, body }, outcome }) => ({
+          title,
+          body,
+          outcome,
+        }));
+        return { _tag: "Notifications" as const, kept };
+      }
+      case "ClickNotification":
+        notifications
+          .find(({ notification }) => notification.title === command.title)
+          ?.notification.emit("click");
         return "Clicked";
       default:
         return yield* Effect.provideContext(askEngine(command), yield* engine);
