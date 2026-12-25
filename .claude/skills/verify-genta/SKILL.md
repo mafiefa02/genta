@@ -9,7 +9,7 @@ Genta is one Electron app that lives in the tray. The harness reaches it in thre
 
 - **As a person.** `openScreen` in `screenPage.ts` finds a control by its role and visible name, then sends real mouse and key events through DevTools.
 - **Through the bridge.** `askPage` in `smokeApp.ts` runs a script in the open window. The script uses `window.genta`, as the screen does.
-- **Through a test hook**, `apps/desktop/src/smokeHook.ts`. It plays sounds, reads the record, the tray, and the notifications, and counts the snapshots that Genta took. The hook listens only when the program that started Genta opened a Node message channel. Windows never does that.
+- **Through a test hook**, `apps/desktop/src/smokeHook.ts`. It plays sounds, brings in a sound file, reads the record, the tray, and the notifications, and counts the snapshots that Genta took. The hook listens only when the program that started Genta opened a Node message channel. Windows never does that.
 
 `apps/desktop/scripts/smoke.ts` is the harness. It starts the app, drives it, reads the record from the running engine, and exits with an error at the first check that fails.
 
@@ -53,6 +53,7 @@ Before you blame the app, check these:
 | The sound player                                              | macOS, Windows | [ring-bells](features/ring-bells.md)         |
 | `window.genta`, its updates, and the stop after a close       | macOS, Windows | [window-bridge](features/window-bridge.md)   |
 | The screen: first day, edit, ring by hand, mute, and volume 0 | macOS, Windows | [use-the-screen](features/use-the-screen.md) |
+| Sounds that a person brings in, and the usual sound           | macOS, Windows | [own-sounds](features/own-sounds.md)         |
 | The screen without a speaker                                  | Windows        | [use-the-screen](features/use-the-screen.md) |
 | A bell rings, a restart repeats nothing, a quit cuts a bell   | macOS, Windows | [ring-bells](features/ring-bells.md)         |
 | A bell without a speaker, and a change of the time zone       | Windows        | [ring-bells](features/ring-bells.md)         |
@@ -64,6 +65,7 @@ What to run after a change:
 
 - **The engine, the database, or the clock** (`src/bells`): run the tests in `src/bells`, then the harness on both systems. When the rules change, also read the `verify-bell-engine` skill if the repo has it. It checks the design, and this skill checks the app.
 - **The sound player** (`src/sound`): the harness on Windows. Only that run measures sound at the speaker.
+- **The sounds that a person brings in** (`soundFolder.ts`, `connectWindow.ts`): run `sounds.test.ts` in `src/screen`, then the harness on Windows. Click through the file window by hand on Windows, because no script can.
 - **The window bridge** (`src/screen`, `mainWindow.ts`): run the tests in `src/screen`, then the harness on both systems. The tests cover what is sent and when. Only the harness covers the preload, the sender check, and the close of a real window.
 - **The screen** (`apps/ui`): run the tests in `apps/ui`, then the harness on both systems. The tests use a fake Genta. Only the harness joins the real screen to the real main process.
 - **The warnings** (`watchTroubles.ts`, `notifications.ts`, `problems.ts`): run `watchTroubles.test.ts` and `problems.test.ts`, then the harness on Windows. A run on macOS raises no warning.

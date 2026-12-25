@@ -5,7 +5,8 @@ The bell engine decides when a bell rings, plays it, and records what happened. 
 ## Words
 
 - A **bell** is a time, a name, and a sound in a day plan.
-- The **live week** is the list of bells for each weekday that the engine follows. Saving a day plan or a schedule never changes the live week. Only `publish` replaces it. That is rule 3.
+- The **usual sound** is the sound of every bell that names no sound of its own. [The usual sound](#the-usual-sound) says more.
+- The **live week** is the list of bells for each weekday that the engine follows. Saving a day plan or a schedule never changes the live week. Only `publish` replaces it. That is rule 3, and it covers the usual sound too.
 - A **minute** is a local date and a wall-clock time, such as `2027-01-19 06:45`. Both are stored as text, so no time zone can move them.
 - A **ring** is one bell on one date. It is a row in the `ring` table, and the screens read that row.
 
@@ -114,21 +115,55 @@ At volume 0, nobody can hear a bell. So a bell whose turn comes at volume 0 make
 
 ## Ringing by hand
 
-`ringNow` plays the bell that ships with Genta. It is no bell of the live week, so it reads and writes no ring, and it works on a muted day.
+`ringNow` plays the live usual sound. When that file is missing or damaged, the bell that ships with Genta stands in. The sound is no bell of the live week, so it reads and writes no ring, and it works on a muted day.
 
 It takes its turn like a minute with bells does. One permit covers both, so two sounds never play at once. A bell that is due takes the turn away, and waits until the sound by hand has stopped. `ringNow` never takes the turn from anything. While a minute still has its turn, or another sound by hand plays, it does nothing. It also does nothing at volume 0, and opens no window.
 
 `stop` ends the turn and waits until the sound has stopped. A scheduled bell is recorded as `interrupted`. When its minute has another bell that still waits, the next look rings that one, at most five seconds later.
 
+### Hearing a sound
+
+`hear` plays one sound for a person who chooses one. It takes its turn as `ringNow` does, so a bell that is due cuts it, `stop` ends it, and nothing records it. Three things differ:
+
+- Nothing stands in for a file that cannot play. The person would hear another sound than the one they are about to choose.
+- `hear` ends an older sound that is only heard, waits until that one is silent, and then takes the turn if it is still free. It never ends a bell.
+- `stopHearing` ends only what `hear` started. A page can send it when a list closes, even if a bell took the turn a moment before.
+
+## The usual sound
+
+A schedule has one usual sound for all its bells. In a day plan, the `sound` of a bell has three meanings:
+
+| `sound`      | The bell plays                                               |
+| ------------ | ------------------------------------------------------------ |
+| `null`       | The usual sound.                                             |
+| `":shipped"` | The bell that ships with Genta, whatever the usual sound is. |
+| A file name  | That file from Genta's sounds folder.                        |
+
+No file can have the name `:shipped`, because a `SoundFile` has no colon.
+
+`publish` works out the sound of every bell once, with `toRingingWeek`. The live week then names only a file, or `null` for the bell that ships with Genta. So a ring, a claim, and a clock change know nothing of a usual sound.
+
+The `engine` row keeps three values, and only `publish` writes them, in one `UPDATE`:
+
+| Column           | Holds                                                                                       |
+| ---------------- | ------------------------------------------------------------------------------------------- |
+| `live_week`      | The week that rings, with the sound of every bell worked out.                               |
+| `published_week` | The same week as the user edited it. The screen shows it, and `DiscardDraft` returns to it. |
+| `usual_sound`    | The usual sound that is live. `ringNow` plays it.                                           |
+
+A database from before the usual sound rings as it did. Its bells without a sound had the bell that ships with Genta, and its usual sound starts as that bell. The migration copies `live_week` into `published_week` and changes nothing else.
+
+A publish with another usual sound gives every bell without its own sound another one. For the record, such a bell is another bell, just like a bell with a new name.
+
 ## Publishing
 
-`publish` copies a schedule into the live week. It first catches up under the old week, then replaces the week, in one transaction. So a publish changes only the minutes that have not begun. A publish at 06:45:20 does not ring the 06:45 bell again, and a bell that moved from 06:45 to 07:10 rings at 07:10.
+`publish` copies a schedule and its usual sound into the live week. It first catches up under the old week, then replaces the week, in one transaction. So a publish changes only the minutes that have not begun. A publish at 06:45:20 does not ring the 06:45 bell again, and a bell that moved from 06:45 to 07:10 rings at 07:10.
 
 ## What a screen reads
 
 - The rings of a date, each with a status. The status adds `missed` to the states above.
 - For today, the bells still to come, worked out from the live week. These are the bells after the saved position, so a bell that the engine could not record yet stays in this list. A minute that already rang is left out.
-- `overview`: the same rings and bells for today, the next bell, the live week, the mute, and the volume, at one reading of the clock. It never writes.
+- `overview`: the same rings and bells for today, the next bell, the live week as the user edited it, the live usual sound, the mute, and the volume, at one reading of the clock. It never writes.
 - `health`: working, or failing since when and why. It does not remember a failure that is over. A screen that wants to show one needs the last failure to be stored first.
 - `reachedBefore`: the position at the start, before the first look moved it. A reader can tell the rings of the last run from new ones.
 
@@ -153,6 +188,8 @@ It takes its turn like a minute with bells does. One permit covers both, so two 
 ## Sound
 
 Electron's main process cannot play audio, so a hidden window plays it. [soundPlayer.ts](../apps/desktop/src/bells/soundPlayer.ts) is the whole contract between the engine and that window. Bells and previews use the same player.
+
+[soundFolder.ts](../apps/desktop/src/sound/soundFolder.ts) keeps the sounds that a person brought in, as files in the folder `sounds` beside the database. The database holds no list of them. [screens.md](screens.md#sounds) says what Genta takes and how it names a file.
 
 Genta has its own volume, from 0 to 100, on top of the volume of Windows. The database keeps it. Genta reads it when a sound starts, so a change does not reach a sound that already plays.
 

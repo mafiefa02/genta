@@ -22,7 +22,7 @@ Genta rings scheduled bells from an ordinary Windows computer, for any place tha
 
 ## Model
 
-- A **day plan** is a list of bells: a time, a name, and a sound.
+- A **day plan** is a list of bells: a time, a name, and a sound. A bell without a sound of its own plays the usual sound, which is one for all days.
 - A **schedule** gives each weekday a day plan, or no bells.
 - The **calendar** picks the schedule for each date. A holiday has no bells. A date range, such as Ramadan, replaces the regular schedule and ends by itself.
 
