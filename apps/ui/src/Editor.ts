@@ -516,6 +516,11 @@ const footer = EditorDef.fragment((h, model: EditorModel, settling: Settled) => 
   const clash = Dates.clashOf(workOf(settled).listing.rows);
   const beside = waitingBeside(settled, snapshot);
   // In the calendar, the list of dates has a button for what else waits.
+  // The field shows "sekarang", and nothing about it says that it takes a date.
+  const isAskingStart =
+    model.start !== null &&
+    settled.place._tag === "Week" &&
+    (settled.mistypedStart !== null || settled.place.startsOn === null);
   const isWaitingAlone = !hasChanged && !isCopy && !isInCalendar && isWaiting(beside);
   const note = () => {
     const start = mistypedStart && Dates.parseStart(mistypedStart, dateOf(snapshot.minute));
@@ -526,6 +531,9 @@ const footer = EditorDef.fragment((h, model: EditorModel, settling: Settled) => 
     if (late !== undefined) return Alert(h).children(askForTime(late));
     if (model.failure !== null) return Alert(h).children(aboutFailure(model.failure));
     if (clash !== null) return Alert(h).children(aboutClash([clash[0].name, clash[1].name]));
+    if (isAskingStart) {
+      return h.p.class("text-muted-foreground").children("Tulis tanggal mulai, misalnya 1/2.");
+    }
     if (isFirst) return null;
     if (editing.days.length === 0) return h.p("Pilih hari untuk bel ini.");
     if (isWaitingAlone) return h.p(aboutWaiting(beside, snapshot));

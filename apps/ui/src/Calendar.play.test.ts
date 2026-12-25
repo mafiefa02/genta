@@ -391,7 +391,7 @@ layer(Host, { buildPerTest: true })("Calendar", (it) => {
     it.effect("takes a holiday with the keyboard alone, and tells its weekday", () =>
       Effect.gen(function* () {
         const play = yield* openCalendar(STATES.normal());
-        yield* play.expect(says("Tulis 21/1, atau 10/3–16/3 untuk beberapa hari.")).toExist();
+        yield* play.expect(says("Tulis 21/1, atau 10-16/3 untuk beberapa hari.")).toExist();
         yield* play.expect(button("Tutup")).toExist();
         yield* typeRow(play, "21/1", "Cuti bersama");
         yield* play.expect(field("Tanggal Cuti bersama")).toHaveValue("Kam, 21 Jan");
@@ -478,6 +478,19 @@ layer(Host, { buildPerTest: true })("Calendar", (it) => {
         yield* play.type(newDate, "21/1");
         yield* play.expect(alert).toBeAbsent();
       }),
+    );
+
+    it.effect(
+      "shows in every empty date field how to write one, with keys that a keyboard has",
+      () =>
+        Effect.gen(function* () {
+          const play = yield* openCalendar(STATES.ahead());
+          yield* play.click(button("Tambah tanggal"));
+          yield* play.expect(newDate).toHaveAttribute("placeholder", "21/1 atau 10-16/3");
+          yield* play.type(newDate, "10-16/3");
+          yield* play.press("Enter");
+          yield* play.expect(field(/^Nama 10–16 Mar/)).toExist();
+        }),
     );
 
     it.effect("asks for the dates of a row that has only a name", () =>
@@ -754,6 +767,24 @@ layer(Host, { buildPerTest: true })("Calendar", (it) => {
         assert.strictEqual(later?.from, LATER.from);
         assert.strictEqual(later?.week.tuesday[0]?.time, "07:00");
         assert.deepStrictEqual(play.fake.commands.at(-2), { _tag: "SaveDraft", week: WEEK });
+      }),
+    );
+
+    it.effect("says how to write its date while the field has the focus, until there is one", () =>
+      Effect.gen(function* () {
+        const play = yield* edit(STATES.normal());
+        const hint = says("Tulis tanggal mulai, misalnya 1/2.");
+        yield* play.expect(hint).toBeAbsent();
+        yield* play.focus(start);
+        yield* play.expect(hint).toExist();
+        yield* play.type(start, "1");
+        yield* play.type(start, "1/2");
+        yield* play.expect(hint).toBeAbsent();
+        yield* play.type(start, "lusa");
+        yield* play.expect(hint).toExist();
+        yield* play.blur(start);
+        yield* play.expect(hint).toBeAbsent();
+        yield* play.expect(alert).toHaveText(/^Tanggal “lusa” tidak terbaca/);
       }),
     );
 

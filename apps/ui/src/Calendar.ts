@@ -135,7 +135,7 @@ const textOf = (row: Dates.DateRow, field: Field["field"], today: LocalDate) => 
   return row.mistyped ?? (row.dates === null ? "" : shortDates(row.dates, today));
 };
 
-const HOW = "Tulis 21/1, atau 10/3–16/3 untuk beberapa hari.";
+const HOW = "Tulis 21/1, atau 10-16/3 untuk beberapa hari.";
 
 const LINE =
   "-mr-2 -ml-[10.5px] grid min-h-control-row grid-cols-[144px_minmax(0,1fr)_104px_28px] items-center gap-1.5";
@@ -428,7 +428,7 @@ const dateRow = CalendarDef.fragment(
       .children(
         input("dates", DatesField)
           .attrs({
-            placeholder: "Tanggal",
+            placeholder: "21/1 atau 10-16/3",
             // The bar at the bottom quotes what it cannot read.
             maxlength: "40",
             "aria-label": `Tanggal ${name || "baru"}`,
