@@ -1,7 +1,7 @@
 import {
   dateOf as localDateOf,
   type LocalMinute,
-  type LocalTime,
+  showTime,
   timeOf as localTimeOf,
   type Weekday,
   weekdayOf,
@@ -45,8 +45,6 @@ const MONTHS = [
 ];
 
 export const weekday = (minute: LocalMinute) => weekdayOf(localDateOf(minute));
-
-export const showTime = (time: LocalTime) => time.replace(":", ".");
 
 export const timeOf = (minute: LocalMinute) => showTime(localTimeOf(minute));
 

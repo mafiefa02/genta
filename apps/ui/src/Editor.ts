@@ -1,4 +1,4 @@
-import { Weekday } from "@genta/desktop/bells/localTime";
+import { showTime, Weekday } from "@genta/desktop/bells/localTime";
 import { Week } from "@genta/desktop/bells/schedule";
 import * as Schema from "effect/Schema";
 import * as Command from "effect/ui/Command";
@@ -11,7 +11,7 @@ import { Ask, Failure } from "./ask.ts";
 import { aboutFailure } from "./complaints.ts";
 import * as Editing from "./editing.ts";
 import { Alert, Button, Footer, Icon } from "./parts.ts";
-import { DAY, daysOf, showTime, WEEKDAYS } from "./words.ts";
+import { DAY, daysOf, WEEKDAYS } from "./words.ts";
 
 const Field = Schema.Struct({ id: Schema.Int, field: Schema.Literals(["time", "name"]) });
 type Field = typeof Field.Type;

@@ -1,4 +1,4 @@
-import { dateOf as localDateOf, type Weekday } from "@genta/desktop/bells/localTime";
+import { dateOf as localDateOf, showTime, type Weekday } from "@genta/desktop/bells/localTime";
 import type { Snapshot } from "@genta/desktop/screen/contract";
 import * as Arr from "effect/Array";
 import * as Order from "effect/Order";
@@ -9,7 +9,7 @@ import { AppDef, AppMessage, type AppModel } from "./definition.ts";
 import { changedDays } from "./editing.ts";
 import { isEmpty } from "./now.ts";
 import { Alert, Button, Footer, Icon } from "./parts.ts";
-import { DAY, daysOf, showTime, weekday, WEEKDAYS } from "./words.ts";
+import { DAY, daysOf, weekday, WEEKDAYS } from "./words.ts";
 
 type BellOfToday = Snapshot["today"][number];
 

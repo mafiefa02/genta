@@ -1,21 +1,24 @@
 import {
   dateOf as localDateOf,
   type LocalMinute,
+  showTime,
   timeOf as localTimeOf,
 } from "@genta/desktop/bells/localTime";
 import type { Snapshot } from "@genta/desktop/screen/contract";
-import * as DateTime from "effect/DateTime";
-
 import {
-  aboutFailure,
+  aboutBells,
+  aboutFailing,
   aboutRetry,
-  aboutToday,
+  aboutSpeaker,
   type Complaint,
   NO_SPEAKER_NOW,
-} from "./complaints.ts";
+  UNREADABLE,
+} from "@genta/desktop/screen/problems";
+
+import { aboutFailure } from "./complaints.ts";
 import { AppDef, AppMessage, type AppModel, Volume } from "./definition.ts";
 import { Alert, Button, Icon } from "./parts.ts";
-import { countdown, dateOf, dayAndTime, showTime, timeOf, weekday, WEEKDAYS } from "./words.ts";
+import { countdown, dateOf, dayAndTime, timeOf, weekday, WEEKDAYS } from "./words.ts";
 
 const sentences = (...parts: ReadonlyArray<string | null>) =>
   parts.filter((each) => each !== null).join(" ");
@@ -24,7 +27,7 @@ export const isEmpty = (week: Snapshot["live"]) => WEEKDAYS.every((day) => week[
 
 /** What went wrong with the bells of today. */
 const ofToday = ({ today, speaker }: Snapshot) =>
-  [aboutToday(today), speaker === "absent" ? null : aboutRetry(today)].filter(
+  [aboutBells(today), speaker === "absent" ? null : aboutRetry(today)].filter(
     (each) => each !== null,
   );
 
@@ -106,37 +109,13 @@ const trouble = ({ contact, snapshot }: AppModel) => {
       why: null,
     };
   }
-  if (contact === "unreadable") {
-    return {
-      title: "Jadwal tidak dapat dibaca",
-      detail: "Bel mungkin tidak berbunyi. Jika berlanjut, mulai ulang komputer ini.",
-      why: null,
-    };
-  }
+  if (contact === "unreadable") return { ...UNREADABLE, why: null };
   if (snapshot?.health._tag === "Failing") {
-    const since = DateTime.formatLocal(snapshot.health.since, {
-      locale: "id-ID",
-      day: "numeric",
-      month: "long",
-      hour: "2-digit",
-      minute: "2-digit",
-    });
-    return {
-      title: "Genta bermasalah",
-      detail: `Bel mungkin tidak berbunyi sejak ${since}. Jika berlanjut, mulai ulang komputer ini.`,
-      why: snapshot.health.why,
-    };
+    return { ...aboutFailing(snapshot.health.since), why: snapshot.health.why };
   }
   if (snapshot?.speaker === "absent") {
-    const next = nextToday(snapshot);
-    const atRisk = next && `Bel ${timeOf(next.minute)} tidak akan berbunyi.`;
     return {
-      title: "Pengeras suara tidak ditemukan",
-      detail: sentences(
-        // Genta still rings this one when the speaker is back within the minute.
-        aboutRetry(snapshot.today)?.title ?? atRisk,
-        "Sambungkan pengeras suara ke komputer ini.",
-      ),
+      ...aboutSpeaker(snapshot.today, nextToday(snapshot)?.minute ?? null),
       why: null,
     };
   }
@@ -260,7 +239,7 @@ const soundingNow = AppDef.fragment((h, snapshot: Snapshot) => {
 /** The loss of a day without further bells takes the place of the calm "Bel hari ini selesai". */
 const lossOfDay = (snapshot: Snapshot) =>
   !snapshot.sounding && nextToday(snapshot) === null && headline(snapshot).isOver
-    ? aboutToday(snapshot.today)
+    ? aboutBells(snapshot.today)
     : null;
 
 const silentBells = AppDef.fragment((h, model: AppModel, snapshot: Snapshot) => {
