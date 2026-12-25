@@ -52,7 +52,7 @@ Before you blame the app, check these:
 | The window, the tray, and a second launch                     | macOS, Windows | [start-and-tray](features/start-and-tray.md) |
 | The sound player                                              | macOS, Windows | [ring-bells](features/ring-bells.md)         |
 | `window.genta`, its updates, and the stop after a close       | macOS, Windows | [window-bridge](features/window-bridge.md)   |
-| The screen: first run, edit, ring by hand, and mute           | macOS, Windows | [use-the-screen](features/use-the-screen.md) |
+| The screen: first day, edit, ring by hand, mute, and volume 0 | macOS, Windows | [use-the-screen](features/use-the-screen.md) |
 | The screen without a speaker                                  | Windows        | [use-the-screen](features/use-the-screen.md) |
 | A bell rings, a restart repeats nothing, a quit cuts a bell   | macOS, Windows | [ring-bells](features/ring-bells.md)         |
 | A bell without a speaker, and a change of the time zone       | Windows        | [ring-bells](features/ring-bells.md)         |
@@ -81,7 +81,7 @@ try {
 }
 ```
 
-Run it with `node <script>` from `apps/desktop`. `app.send` takes every command in `smokeHook.ts`, and `app.clickTray` clicks a tray item by its label. With an open window, `const screen = await openScreen(app)` gives `screen.click("button", "Ubah")`, `screen.type`, and `screen.picture`.
+Run it with `node <script>` from `apps/desktop`. `app.send` takes every command in `smokeHook.ts`, and `app.clickTray` clicks a tray item by its label. With an open window, `const screen = await openScreen(app)` gives `screen.click("button", "Ubah")`, `screen.drag(/^Volume/, "lowest")`, `screen.type`, and `screen.picture`.
 
 ## Evidence
 
@@ -89,7 +89,7 @@ Run it with `node <script>` from `apps/desktop`. `app.send` takes every command 
 - A bell needs two proofs: the speaker meter heard it in its minute, and the record says `rang`. Silence also needs two: the meter heard nothing, and the record says why.
 - `--pictures <folder>` saves the screen in each state, in light and dark. On Windows, a file that ends in `-window` shows the whole window with its title bar, and `tray-menu` shows the open menu of the tray icon. CI uploads them as `genta-screen-pictures`. Look at them, because no check judges how the screen looks.
 - The meter exists only on Windows. On macOS, report the record alone, and say that no sound was measured.
-- When you add a behavior, add its check to the harness, and make it fail once by breaking the code.
+- When you add a behavior, add its check to the harness, and make it fail once by breaking the code. A script of your own that imports one check, such as `checkVolumeZero`, shows that in about a minute.
 
 ## Cleanup
 
