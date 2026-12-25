@@ -23,7 +23,7 @@ Preconditions: an open window, and no live bells. `checkCalendar` in `smokeCalen
 - **End.** `EndRow` makes `next` the bell of the second minute. It rings: the meter hears it in its minute, and the record says `rang`. The first minute still has no ring.
 - **Undo.** `UndoEnd` answers `Done`, and today is `DayOff` again. The check then publishes an empty week and an empty calendar.
 
-`other-bells` costs no time of its own. `publishBells` in `smokeBells.ts` publishes the bells of [Ring bells](ring-bells.md) as a row for today, with a usual bell in the first of their minutes. Every check there demands exactly one ring per minute, and the name of the usual bell is not in the record.
+`other-bells` costs no time of its own. `publishBells` in `smokeBells.ts` publishes the bells of [Ring bells](ring-bells.md) as a row for today, with a usual bell in the first of their minutes. Every check there demands exactly one ring per minute, and the ring of the first minute has the name of the row's bell.
 
 ## Gotchas
 

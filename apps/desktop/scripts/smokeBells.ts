@@ -65,8 +65,6 @@ export const ringBecomes = async (app: App, minute: LocalMinute, status: string)
   }
 };
 
-const USUAL_NAME = "Bel biasa";
-
 /** The bells belong to today alone, and a usual bell in the first minute has to give way to them. */
 const publishBells = async (app: App, hasMeter: boolean) => {
   const left = MINUTE_MS - (Date.now() % MINUTE_MS);
@@ -88,7 +86,7 @@ const publishBells = async (app: App, hasMeter: boolean) => {
     name: `Bel ${minute}`,
     sound: null,
   }));
-  const usual = { time: timeOf(bells[0].minute), name: USUAL_NAME, sound: null };
+  const usual = { time: timeOf(bells[0].minute), name: "Bel biasa", sound: null };
   await commandFromPage(app, { _tag: "SaveDraft", week: everyDay(() => [usual]) });
   const row = {
     id: CalendarRowId.make("today"),
@@ -149,9 +147,9 @@ export const checkBells = async (options: Options) => {
   const delay = heard === undefined ? "" : ` (first sound ${heard - rang.start} ms into it)`;
   await expectRing(app, { minute: rang.minute, status: "rang", problem: null });
   console.log(`ok: a bell that the window publishes rings in its minute${delay}`);
-  const { rings } = await app.report(dateOf(rang.minute));
-  if (rings.some(({ name }) => name === USUAL_NAME)) {
-    throw new Error("The usual bell got into the record of a date with other bells.");
+  const names = (await ringsOf(app, rang.minute)).map(({ name }) => name);
+  if (names.join() !== `Bel ${rang.minute}`) {
+    throw new Error(`A date with bells of its own rang ${names.join(" and ")}.`);
   }
   console.log("ok: a date with bells of its own rings them, and not the usual bell of that minute");
   await waitFor("the window to hear that the bell rang", async () => {
