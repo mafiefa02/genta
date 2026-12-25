@@ -20,7 +20,7 @@ import {
 import { expectRing, MINUTE_MS, ringBecomes } from "./smokeBells.ts";
 import { lastUpdate, subscribePage } from "./smokeBridge.ts";
 import { BELL_MS, SPEAKER_LAG_MS } from "./smokeSounds.ts";
-import { checkTrayIcon, expectCalmTray, expectTray } from "./smokeTray.ts";
+import { checkTrayIcon, expectCalmTray, expectOnHover, expectTray } from "./smokeTray.ts";
 import { saveWindowPicture, switchTheme, type Theme } from "./windowsLook.ts";
 import type { SpeakerMeter } from "./windowsSpeaker.ts";
 
@@ -333,6 +333,7 @@ export const checkScreen = async (app: App, meter: SpeakerMeter | undefined) => 
   await mutedBecomes("muted");
   await expectTray(app, `Genta\n${MUTED_TODAY}`, "Buka Genta");
   await checkTrayIcon(app, "silent");
+  await expectOnHover(app, `Genta\n${MUTED_TODAY}`, "tray-tooltip-silent");
   await sleepUntil(muted.start + 40_000);
   await screen.click("button", "Batalkan senyap");
   await screen.find("button", "Senyapkan hari ini");

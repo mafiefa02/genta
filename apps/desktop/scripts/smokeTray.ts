@@ -3,8 +3,7 @@ import * as NodeTimersPromises from "node:timers/promises";
 import type { TrayState } from "../src/screen/problems.ts";
 import { type App, isWindows, savePicture, waitFor } from "./smokeApp.ts";
 import { saveScreenPicture, switchTaskbar } from "./windowsLook.ts";
-import { namesInTaskbar, openTooltips } from "./windowsNotifications.ts";
-import { colorsOfTray, hoverTray, leaveTray, showTrayIcon } from "./windowsTray.ts";
+import { colorsOfTray, leaveTray, showTrayIcon, tooltipOnHover } from "./windowsTray.ts";
 
 /** Asks Genta what it gave to Windows. */
 export const expectTray = async (app: App, tooltip: string, topLine: string) => {
@@ -59,40 +58,24 @@ export const checkTrayIcon = async (app: App, icon: TrayState["icon"]) => {
   console.log(`ok: the taskbar shows the ${icon} icon, on light and on dark`);
 };
 
-const ofGenta = (names: ReadonlyArray<string>) =>
-  names.filter((name) => name.startsWith("Genta")).join(" / ");
-
 /**
- * Reads what the taskbar says about the icon while the mouse is on it. Needs an icon that is not
- * behind the arrow of the taskbar. The feature file `warnings.md` has an open problem with it.
+ * Reads the tooltip that the mouse opens on the taskbar. Needs an icon that is not behind the arrow
+ * of the taskbar.
  */
-// Temporary, so that one run shows every problem.
-export const hoverFailures: Array<unknown> = [];
 export const expectOnHover = async (app: App, tooltip: string, picture: string) => {
-  try {
-    await readOnHover(app, tooltip, picture);
-  } catch (error) {
-    console.log("FAILED:", error);
-    hoverFailures.push(error);
-  }
-};
-
-const readOnHover = async (app: App, tooltip: string, picture: string) => {
+  if (!isWindows) return;
   const wanted = tooltip.replace("\n", " ");
-  leaveTray();
-  console.log(`info: before the mouse is there, the taskbar says "${ofGenta(namesInTaskbar())}"`);
-  await waitFor(`the taskbar to say "${tooltip}" to the mouse`, async () => {
+  try {
+    await waitFor(`a tooltip with "${wanted}" under the mouse`, async () => {
+      leaveTray();
+      const seen = tooltipOnHover(app.pid);
+      // Windows closes the tooltip after five seconds.
+      savePicture(picture, saveScreenPicture);
+      if (seen === wanted) return true;
+      throw new Error(`The mouse opened the tooltip "${seen}".`);
+    });
+  } finally {
     leaveTray();
-    hoverTray(app.pid);
-    savePicture(picture, saveScreenPicture);
-    const open = openTooltips();
-    const names = namesInTaskbar();
-    const seen = `the tooltip "${ofGenta(open)}" and the name "${ofGenta(names)}"`;
-    // An open tooltip is what a person sees, so its text counts and not the name.
-    const says = ofGenta(open) === "" ? names : open;
-    if (!says.includes(wanted)) throw new Error(`The tray icon has ${seen}.`);
-    console.log(`info: under the mouse, the tray icon has ${seen}`);
-    return true;
-  });
-  leaveTray();
+  }
+  console.log(`ok: the mouse opens the tooltip "${wanted}"`);
 };

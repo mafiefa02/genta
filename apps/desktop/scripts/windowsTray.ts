@@ -30,6 +30,8 @@ public static class Tray {
   [DllImport("user32.dll")] static extern uint GetWindowThreadProcessId(IntPtr window, out uint pid);
   [DllImport("shell32.dll")] static extern int Shell_NotifyIconGetRect(ref IconId icon, out Rect rect);
   [DllImport("user32.dll")] static extern bool SetCursorPos(int x, int y);
+  [DllImport("user32.dll")] static extern bool GetCursorPos(out Point point);
+  [DllImport("user32.dll")] static extern int GetSystemMetrics(int index);
   [DllImport("user32.dll")] static extern void mouse_event(uint flags, int x, int y, uint data, UIntPtr extra);
   [DllImport("user32.dll")] static extern IntPtr WindowFromPoint(Point point);
   [DllImport("user32.dll", CharSet = CharSet.Unicode)] static extern int GetClassName(IntPtr window, StringBuilder name, int size);
@@ -76,20 +78,24 @@ public static class Tray {
       return string.Join(",", lines);
     }
   }
+  // Moves as a hand does. The taskbar opens no tooltip for a pointer that SetCursorPos has placed.
+  static void Glide(int x, int y) {
+    Point from;
+    GetCursorPos(out from);
+    int right = GetSystemMetrics(0) - 1, bottom = GetSystemMetrics(1) - 1;
+    for (var step = 1; step <= 25; step++) {
+      int atX = from.X + (x - from.X) * step / 25, atY = from.Y + (y - from.Y) * step / 25;
+      mouse_event(0x8001, (atX * 65535 + right / 2) / right, (atY * 65535 + bottom / 2) / bottom, 0, UIntPtr.Zero);
+      Thread.Sleep(15);
+    }
+  }
   public static void Leave() {
-    if (!SetCursorPos(200, 200)) throw new Exception("Windows did not move the mouse.");
+    Glide(200, 200);
     Thread.Sleep(1000);
   }
   public static void Hover(uint pid) {
     var rect = Find(pid);
-    int x = (rect.Left + rect.Right) / 2, y = (rect.Top + rect.Bottom) / 2;
-    // A jump of the pointer is no movement to every program, and this is.
-    for (var step = 20; step >= 0; step--) {
-      SetCursorPos(x - 5 * step, y - 10 * step);
-      mouse_event(0x0001, 0, 0, 0, UIntPtr.Zero);
-      Thread.Sleep(15);
-    }
-    Thread.Sleep(1200);
+    Glide((rect.Left + rect.Right) / 2, (rect.Top + rect.Bottom) / 2);
   }
 }
 '@
@@ -116,5 +122,23 @@ export const colorsOfTray = (pid: number) =>
 
 export const leaveTray = () => powershell(`${TRAY}[Tray]::Leave()`);
 
-/** Holds the mouse over the tray icon. No tooltip opened from it on the computers of GitHub. */
-export const hoverTray = (pid: number) => powershell(`${TRAY}[Tray]::Hover(${pid})`);
+/**
+ * Holds the mouse over the tray icon and reads the tooltip that opens, which is what a person sees.
+ * The name of the icon in UI Automation is no substitute. Explorer builds it from the first tooltip
+ * and the present one, so it still has the old text after every change.
+ */
+export const tooltipOnHover = (pid: number) =>
+  powershell(`${TRAY}
+Add-Type -AssemblyName UIAutomationClient, UIAutomationTypes
+$element = [System.Windows.Automation.AutomationElement]
+$popup = New-Object System.Windows.Automation.PropertyCondition($element::ClassNameProperty, 'Xaml_WindowedPopupClass')
+$tooltip = New-Object System.Windows.Automation.PropertyCondition($element::ClassNameProperty, 'ToolTip')
+[Tray]::Hover(${pid})
+$deadline = (Get-Date).AddSeconds(4)
+do {
+  Start-Sleep -Milliseconds 200
+  $open = @($element::RootElement.FindAll('Children', $popup) | ForEach-Object { $_.FindAll('Descendants', $tooltip) } | ForEach-Object { $_.Current.Name })
+} until ($open.Count -gt 0 -or (Get-Date) -gt $deadline)
+$open -join ' / '`)
+    .replaceAll(/\s+/g, " ")
+    .trim();
