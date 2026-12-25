@@ -3,6 +3,7 @@ import type { Weekday } from "@genta/desktop/bells/localTime";
 import type { Snapshot } from "@genta/desktop/screen/contract";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
+import * as KeyValueStore from "effect/persistence/KeyValueStore";
 import * as TestClock from "effect/testing/TestClock";
 import { HtmlLocator, HtmlPlay, TestGlobalEvents } from "effect/ui/html/testing";
 import * as Locator from "effect/ui/testing/Locator";
@@ -13,6 +14,7 @@ import { Volume } from "./definition.ts";
 import { makeFakeGenta, NO_BELLS, snapshotOf, WEEK } from "./fakeGenta.ts";
 import { DRAFT, EVENING, happened, STATES } from "./fakeStates.ts";
 import { Genta } from "./genta.ts";
+import { Undated } from "./undated.ts";
 
 const button = (name: string | RegExp) => HtmlLocator.role("button", { name });
 const field = (name: string | RegExp) => HtmlLocator.role("textbox", { name });
@@ -27,8 +29,8 @@ const row = (time: string) =>
   );
 
 const open = Effect.fnUntraced(function* (fake: ReturnType<typeof makeFakeGenta>) {
-  const genta = yield* Layer.build(Genta.layer(fake.bridge));
-  const play = yield* HtmlPlay.make(App, {}).pipe(Effect.provide(genta));
+  const services = yield* Layer.build(Layer.merge(Genta.layer(fake.bridge), Undated.layer));
+  const play = yield* HtmlPlay.make(App, {}).pipe(Effect.provide(services));
   const values = (names: RegExp) =>
     Locator.all(play.root.container, field(names)).map((node) => HtmlLocator.value(node));
   return Object.assign(play, {
@@ -50,12 +52,31 @@ const open = Effect.fnUntraced(function* (fake: ReturnType<typeof makeFakeGenta>
   });
 });
 
+/** Types two bells on the first run, and closes the window before a weekday is picked. */
+const typeAndClose = (fake: ReturnType<typeof makeFakeGenta>) =>
+  Effect.scoped(
+    Effect.gen(function* () {
+      const play = yield* open(fake);
+      yield* play.click(button("Tambah bel"));
+      yield* play.fill("Jam bel baru", "7");
+      yield* play.fill("Nama bel 07.00", "Masuk");
+      yield* play.click(button("Tambah bel"));
+      yield* play.fill("Jam bel baru", "12");
+      yield* play.fill("Nama bel 12.00", "Istirahat");
+      assert.deepStrictEqual(play.sent(), []);
+    }),
+  );
+
 const refuseMalformed = () => Promise.reject(new TypeError("Invalid command"));
 
 const show = (changes: Partial<Snapshot>) =>
   ({ _tag: "Snapshot", snapshot: snapshotOf(changes) }) as const;
 
-const Host = TestGlobalEvents.layer.pipe(Layer.provideMerge(TestHost.layer()));
+// The storage outlives a page, as it does in the window.
+const Host = Layer.merge(
+  TestGlobalEvents.layer.pipe(Layer.provideMerge(TestHost.layer())),
+  KeyValueStore.layerMemory,
+);
 
 layer(Host, { buildPerTest: true })("App", (it) => {
   describe("today", () => {
@@ -480,7 +501,7 @@ layer(Host, { buildPerTest: true })("App", (it) => {
       Effect.gen(function* () {
         const play = yield* HtmlPlay.make(App, {});
         yield* play.expect(heading).toHaveText("Genta tidak menjawab");
-      }).pipe(Effect.provide(Genta.layerMissing)),
+      }).pipe(Effect.provide(Layer.merge(Genta.layerMissing, Undated.layer))),
     );
 
     it.effect("says that bells may not ring while Genta is failing", () =>
@@ -623,6 +644,108 @@ layer(Host, { buildPerTest: true })("App", (it) => {
         const play = yield* open(STATES.firstSpeaker());
         yield* play.expect(heading).toHaveText("Pengeras suara tidak ditemukan");
         yield* play.expect(button("Tambah bel")).toExist();
+      }),
+    );
+  });
+
+  describe("bells without a weekday", () => {
+    const WAITING = "2 bel belum punya hari.";
+
+    it.effect("are still there after the window closed, and wait for a day", () =>
+      Effect.gen(function* () {
+        const fake = STATES.first();
+        yield* typeAndClose(fake);
+        const play = yield* open(fake);
+        yield* play.expect(Locator.text(WAITING)).toExist();
+        // Nothing can go live before the user has picked a day.
+        yield* play.expect(button("Berlakukan")).toBeAbsent();
+        yield* play.click(button("Lanjutkan"));
+        assert.deepStrictEqual(play.bells(), ["07.00 Masuk", "12.00 Istirahat"]);
+        yield* play.expect(Locator.attr("aria-pressed", "true")).toBeAbsent();
+        yield* play.expect(Locator.text("Pilih hari untuk bel ini.")).toExist();
+        yield* play.click(button("Jumat"));
+        yield* play.click(button("Berlakukan"));
+        yield* play.expect(row("12.00")).toHaveText("12.00Istirahat");
+        yield* play.expect(Locator.text(WAITING)).toBeAbsent();
+      }),
+    );
+
+    it.effect("are a usual draft as soon as they have a day", () =>
+      Effect.gen(function* () {
+        const fake = STATES.first();
+        yield* typeAndClose(fake);
+        yield* Effect.scoped(
+          Effect.gen(function* () {
+            const play = yield* open(fake);
+            yield* play.click(button("Lanjutkan"));
+            yield* play.click(button("Jumat"));
+          }),
+        );
+        const play = yield* open(fake);
+        yield* play.expect(Locator.text("Perubahan untuk Jumat belum berlaku.")).toExist();
+        yield* play.expect(Locator.text(WAITING)).toBeAbsent();
+      }),
+    );
+
+    it.effect.each(["Buang", "Batal"])("go away for good: %s", (name) =>
+      Effect.gen(function* () {
+        const fake = STATES.first();
+        yield* typeAndClose(fake);
+        yield* Effect.scoped(
+          Effect.gen(function* () {
+            const play = yield* open(fake);
+            if (name === "Batal") yield* play.click(button("Lanjutkan"));
+            yield* play.click(button(name));
+            yield* play.expect(heading).toHaveText("Belum ada bel");
+            yield* play.expect(button("Tambah bel")).toExist();
+          }),
+        );
+        const play = yield* open(fake);
+        yield* play.expect(Locator.text(WAITING)).toBeAbsent();
+      }),
+    );
+
+    it.effect("wait too when the user takes the last day away from a list", () =>
+      Effect.gen(function* () {
+        const fake = STATES.normal();
+        yield* Effect.scoped(
+          Effect.gen(function* () {
+            const play = yield* open(fake);
+            yield* play.click(button("Jumat"));
+            yield* play.click(button("Ubah"));
+            yield* play.fill("Nama bel 11.30", "Pulang");
+            yield* play.click(button("Jumat"));
+            // The day has its own bells again, so nothing waits for it.
+            assert.deepStrictEqual(play.drafts("friday").at(-1)?.at(-1), "11:30 Selesai");
+          }),
+        );
+        const play = yield* open(fake);
+        yield* play.expect(heading).toHaveText("12.00");
+        yield* play.expect(Locator.text("5 bel belum punya hari.")).toExist();
+        yield* play.expect(button("Ubah")).toBeAbsent();
+        yield* play.click(button("Lanjutkan"));
+        assert.strictEqual(play.bells().at(-1), "11.30 Pulang");
+        yield* play.click(button("Sabtu"));
+        assert.strictEqual(play.drafts("saturday").at(-1)?.at(-1), "11:30 Pulang");
+        assert.strictEqual(play.drafts("friday").at(-1)?.at(-1), "11:30 Selesai");
+      }),
+    );
+
+    it.effect("keep what is no bell yet, but not an untouched row", () =>
+      Effect.gen(function* () {
+        const fake = STATES.first();
+        yield* Effect.scoped(
+          Effect.gen(function* () {
+            const play = yield* open(fake);
+            yield* play.click(button("Tambah bel"));
+            yield* play.fill("Jam bel baru", "7.5");
+            yield* play.fill(/^Nama bel/, "Masuk");
+            yield* play.click(button("Tambah bel"));
+          }),
+        );
+        const play = yield* open(fake);
+        yield* play.click(button("Lanjutkan"));
+        assert.deepStrictEqual(play.bells(), ["7.5 Masuk"]);
       }),
     );
   });

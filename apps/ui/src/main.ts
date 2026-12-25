@@ -1,10 +1,12 @@
 import type { Bridge } from "@genta/desktop/screen/bridge";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
+import * as KeyValueStore from "effect/persistence/KeyValueStore";
 import * as BrowserHost from "effect/ui/html/BrowserHost";
 
 import { App } from "./App.ts";
 import { Genta } from "./genta.ts";
+import { Undated } from "./undated.ts";
 
 declare global {
   interface Window {
@@ -26,7 +28,10 @@ const fakeBridge = async () => (await import("./dev.ts")).bridge;
 
 const bridge = window.genta ?? (import.meta.env.DEV ? await fakeBridge() : undefined);
 BrowserHost.mount(App, {}, root).pipe(
-  Layer.provide(bridge ? Genta.layer(bridge) : Genta.layerMissing),
+  Layer.provide([
+    bridge ? Genta.layer(bridge) : Genta.layerMissing,
+    Undated.layer.pipe(Layer.provide(KeyValueStore.layerStorage(() => localStorage))),
+  ]),
   Layer.launch,
   Effect.runFork,
 );

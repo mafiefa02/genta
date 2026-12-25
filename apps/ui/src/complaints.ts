@@ -16,6 +16,7 @@ const NOT_DONE = {
   Stop: "Bel belum berhenti.",
   SetMuted: "Pilihan senyap belum berubah.",
   SetVolume: "Volume belum berubah.",
+  KeepUndated: "Perubahan belum tersimpan.",
 } as const satisfies Record<Failure["request"], string>;
 
 const BECAUSE = {

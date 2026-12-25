@@ -6,6 +6,7 @@ import * as UiSchema from "effect/ui/UiSchema";
 import * as Html from "effect/ui/html/Html";
 
 import { Failure } from "./ask.ts";
+import { Row } from "./editing.ts";
 
 export const { volume: Volume } = Snapshot.fields;
 export type Volume = typeof Volume.Type;
@@ -14,6 +15,7 @@ export type About = typeof About.Type;
 
 export const AppMessage = UiSchema.TaggedEnum({
   ReceivedUpdate: { update: Update },
+  FoundUndated: { rows: Schema.Array(Row) },
   LostContact: {},
   ClickedRing: {},
   ClickedStop: {},
@@ -37,7 +39,9 @@ const AppModel = Schema.Struct({
   snapshot: Schema.NullOr(Snapshot),
   /** The weekday that the user picked, or `null` for the one that matters now. */
   picked: Schema.NullOr(Weekday),
-  /** What the editor starts with. A `null` day goes on with the saved draft. */
+  /** The bells without a weekday that the user left behind. */
+  undated: Schema.Array(Row),
+  /** What the editor starts with. A `null` day goes on with what the user left behind. */
   editor: Schema.NullOr(Schema.Struct({ day: Schema.NullOr(Weekday), add: Schema.Boolean })),
   /** Where the user holds the slider, until a snapshot says the same. */
   volume: Schema.NullOr(Volume),

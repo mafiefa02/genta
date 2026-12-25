@@ -7,7 +7,7 @@ import * as Schema from "effect/Schema";
 
 import { WEEKDAYS } from "./words.ts";
 
-const Row = Schema.Struct({
+export const Row = Schema.Struct({
   id: Schema.Int,
   time: Schema.NullOr(LocalTime),
   name: Schema.String,
@@ -40,6 +40,7 @@ export type Editing = typeof Editing.Type;
 
 const sameBells = Schema.toEquivalence(Bells);
 export const sameWeek = Schema.toEquivalence(Week);
+export const sameRows = Schema.toEquivalence(Schema.Array(Row));
 
 const NAMELESS = "Bel";
 
@@ -102,6 +103,20 @@ export const resume = (live: Week, draft: Week): Editing => {
   const isOneList = days.every((day) => sameBells(live[day], live[first]));
   return edit(draft[first], { base, origin: isOneList && !isCopy ? live[first] : null, days });
 };
+
+/** The rows of a list without a day. The week has no place for them, so the page keeps them itself. */
+export const undatedRows = ({ days, rows }: Editing) =>
+  days.length > 0 ? [] : rows.filter((row) => !isBlank(row));
+
+/** Goes on with a list that has no day yet. The other changes of the draft stay in it. */
+export const resumeUndated = (draft: Week, rows: ReadonlyArray<Row>): Editing => ({
+  base: draft,
+  origin: null,
+  days: [],
+  rows,
+  cleared: null,
+  nextId: Math.max(...rows.map(({ id }) => id)) + 1,
+});
 
 /** The whole week with the list on its days, which is what Genta saves. */
 export const weekOf = ({ base, days, rows }: Editing): Week => {

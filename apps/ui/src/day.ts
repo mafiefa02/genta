@@ -140,19 +140,22 @@ const todayRows = AppDef.fragment((h, snapshot: Snapshot) => {
   );
 });
 
-const draftBar = AppDef.fragment((h, days: ReadonlyArray<Weekday>, failure: AppModel["failure"]) =>
-  Footer(h, {
-    note:
-      failure?.about === "schedule"
-        ? Alert(h).children(aboutFailure(failure))
-        : h.p(`Perubahan untuk ${daysOf(days)} belum berlaku.`),
+const draftBar = AppDef.fragment((h, days: ReadonlyArray<Weekday>, model: AppModel) => {
+  const { failure, undated } = model;
+  const note =
+    undated.length > 0
+      ? `${undated.length} bel belum punya hari.`
+      : `Perubahan untuk ${daysOf(days)} belum berlaku.`;
+  return Footer(h, {
+    note: failure?.about === "schedule" ? Alert(h).children(aboutFailure(failure)) : h.p(note),
     buttons: [
       Button(h, "quiet").on("click", AppMessage.ClickedDropDraft()).children("Buang"),
-      Button(h).on("click", AppMessage.ClickedApplyDraft()).children("Berlakukan"),
+      undated.length === 0 &&
+        Button(h).on("click", AppMessage.ClickedApplyDraft()).children("Berlakukan"),
       Button(h, "primary").on("click", AppMessage.ClickedResume()).children("Lanjutkan"),
     ],
-  }),
-);
+  });
+});
 
 export const START = "Tambahkan bel, lalu pilih harinya.";
 
@@ -173,7 +176,8 @@ export const dayPanel = AppDef.fragment((h, model: AppModel, snapshot: Snapshot)
     .ref(DayPanel)
     .attrs({ "aria-label": "Jadwal", tabindex: "-1" })
     .class("flex min-w-0 flex-1 flex-col outline-none");
-  if (isEmpty(live) && waiting.length === 0) {
+  const canEdit = waiting.length === 0 && model.undated.length === 0;
+  if (isEmpty(live) && canEdit) {
     return section.children(
       h.div
         .class(placeholder)
@@ -183,7 +187,6 @@ export const dayPanel = AppDef.fragment((h, model: AppModel, snapshot: Snapshot)
   const now = weekday(minute);
   const day = shownDay(snapshot, model.picked);
   const rows = day === now ? todayRows(h, snapshot) : live[day].map((bell) => row(h, bell, null));
-  const canEdit = waiting.length === 0;
   return section.children(
     h.div.class("mt-1 flex h-13 shrink-0 items-center pr-5 pl-7").children(
       h.div
@@ -228,6 +231,6 @@ export const dayPanel = AppDef.fragment((h, model: AppModel, snapshot: Snapshot)
                 .on("click", AppMessage.ClickedAdd({ day }))
                 .children(Icon(h, "plus"), "Tambah bel"),
           ),
-    !canEdit && draftBar(h, waiting, model.failure),
+    !canEdit && draftBar(h, waiting, model),
   );
 });

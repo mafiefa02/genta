@@ -1,6 +1,7 @@
-import { type Command as Request, Snapshot } from "@genta/desktop/screen/contract";
+import { Snapshot } from "@genta/desktop/screen/contract";
 import type * as Duration from "effect/Duration";
 import * as Effect from "effect/Effect";
+import * as Layer from "effect/Layer";
 import * as Schema from "effect/Schema";
 import * as Stream from "effect/Stream";
 import * as Command from "effect/ui/Command";
@@ -13,6 +14,7 @@ import { dayPanel, DayPanel, shownDay, START, startButton } from "./day.ts";
 import { type About, AppDef, AppMessage, type AppModel } from "./definition.ts";
 import { Editor } from "./Editor.ts";
 import { Genta } from "./genta.ts";
+import { Undated } from "./undated.ts";
 import {
   blindPanel,
   clock,
@@ -48,10 +50,23 @@ const updates = Stream.unwrap(
 
 const sameSnapshot = Schema.toEquivalence(Snapshot);
 
-const ask = (about: About, request: Request) =>
-  Ask.make({ about, requests: [request] }).pipe(
+type Requests = Parameters<typeof Ask.make>[0]["requests"];
+
+const ask = (about: About, ...requests: Requests) =>
+  Ask.make({ about, requests }).pipe(
     Command.map((failure) => AppMessage.CompletedAsk({ about, failure })),
   );
+
+class ReadUndated extends Command.Service<ReadUndated>()("@genta/ui/App/ReadUndated", {
+  success: AppMessage,
+}) {
+  static readonly layer = this.toLayer(
+    Effect.gen(function* () {
+      const undated = yield* Undated;
+      return () => Effect.map(undated.read, (rows) => AppMessage.FoundUndated({ rows }));
+    }),
+  );
+}
 
 const focusDay = HtmlCommand.Focus.make({ ref: DayPanel }).pipe(Command.asNoop);
 
@@ -69,19 +84,22 @@ const receive = (model: AppModel, snapshot: Snapshot): AppModel => {
 };
 
 export const App = AppDef.make({
-  init: () => ({
-    contact: "waiting" as const,
-    snapshot: null,
-    picked: null,
-    editor: null,
-    volume: null,
-    failure: null,
-  }),
+  init: ($) =>
+    $.set({
+      contact: "waiting",
+      snapshot: null,
+      picked: null,
+      undated: [],
+      editor: null,
+      volume: null,
+      failure: null,
+    }).run(ReadUndated.make()),
   update: {
     ReceivedUpdate: ($, { update }) =>
       update._tag === "Snapshot"
         ? receive($.model, update.snapshot)
         : $.evolve({ contact: "unreadable" }),
+    FoundUndated: ($, { rows }) => $.evolve({ undated: rows }),
     LostContact: ($) => $.evolve({ contact: "lost" }),
     ClickedRing: ($) => $.run(ask("sound", { _tag: "RingNow" })),
     ClickedStop: ($) => $.run(ask("sound", { _tag: "Stop" })),
@@ -94,25 +112,27 @@ export const App = AppDef.make({
     ClickedAdd: ($, { day }) => $.evolve({ picked: day, editor: { day, add: true } }),
     ClickedResume: ($) => $.evolve({ editor: { day: null, add: false } }),
     ClickedApplyDraft: ($) => $.run(ask("schedule", { _tag: "Publish" })),
-    ClickedDropDraft: ($) => $.run(ask("schedule", { _tag: "DiscardDraft" })),
+    ClickedDropDraft: ($) =>
+      $.run(ask("schedule", { _tag: "DiscardDraft" }, { _tag: "KeepUndated", rows: [] })),
     CompletedAsk: ($, { about, failure }) => {
       if (failure !== null) {
         const volume = about === "volume" ? null : $.model.volume;
         return $.evolve({ failure: { about, ...failure }, volume });
       }
-      return $.evolve({ failure: (last) => (last?.about === about ? null : last) }).run(
-        ...(about === "schedule" ? [focusDay] : []),
-      );
+      const cleared = $.evolve({ failure: (last) => (last?.about === about ? null : last) });
+      return about === "schedule" ? cleared.evolve({ undated: [] }).run(focusDay) : cleared;
     },
     AppliedEditor: ($, { days }) => {
       const { snapshot, picked } = $.model;
       const shown = snapshot && shownDay(snapshot, picked);
       const isShown = shown !== null && days.includes(shown);
-      return $.evolve({ editor: null, picked: isShown ? picked : (days[0] ?? picked) }).run(
-        focusDay,
-      );
+      return $.evolve({
+        editor: null,
+        undated: [],
+        picked: isShown ? picked : (days[0] ?? picked),
+      }).run(focusDay);
     },
-    DroppedEditor: ($) => $.evolve({ editor: null }).run(focusDay),
+    DroppedEditor: ($) => $.evolve({ editor: null, undated: [] }).run(focusDay),
   },
   subscriptions: () => [Subscription.make("updates", updates)],
   view: (h, model) => {
@@ -128,6 +148,7 @@ export const App = AppDef.make({
         props: {
           live: snapshot.live,
           draft: snapshot.draft,
+          undated: model.undated,
           initialDay: editor.day,
           initialAdd: editor.add,
         },
@@ -139,7 +160,9 @@ export const App = AppDef.make({
     if (isBlind) return main.children(blindPanel(h, model), editorPanel);
     if (editorPanel) return main.children(nowPanel(h, model, snapshot), editorPanel);
     const isUntouched =
-      isEmpty(snapshot.live) && changedDays(snapshot.live, snapshot.draft).length === 0;
+      isEmpty(snapshot.live) &&
+      changedDays(snapshot.live, snapshot.draft).length === 0 &&
+      model.undated.length === 0;
     if (!isUntouched || isTroubled(model)) {
       return main.children(nowPanel(h, model, snapshot), dayPanel(h, model, snapshot));
     }
@@ -166,4 +189,4 @@ export const App = AppDef.make({
           ),
       );
   },
-}).pipe(Component.provide(Ask.layer));
+}).pipe(Component.provide(Layer.merge(Ask.layer, ReadUndated.layer)));

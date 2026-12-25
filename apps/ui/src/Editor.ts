@@ -60,7 +60,9 @@ const EditorDef = Html.component({
   props: Schema.Struct({
     live: Week,
     draft: Week,
-    /** `null` goes on with the saved draft. */
+    /** The list without a day that the user left behind. */
+    undated: Schema.Array(Editing.Row),
+    /** `null` goes on with that list, or with the saved draft. */
     initialDay: Schema.NullOr(Weekday),
     initialAdd: Schema.Boolean,
   }),
@@ -93,12 +95,21 @@ const ask = (requests: Requests, ending: typeof Ending.Type | null) =>
     Command.map((failure) => EditorMessage.CompletedAsk({ failure, ending })),
   );
 
-/** Saves a finished change. Without a day there is no place for the bells in the week. */
+const FORGET_UNDATED = { _tag: "KeepUndated", rows: [] } as const;
+
+/** Saves a finished change. A list without a day has no place in the week, so the page keeps it. */
 const save = (before: Editing.Editing, after: Editing.Editing) => {
   const week = Editing.weekOf(after);
-  return after.days.length === 0 || Editing.sameWeek(Editing.weekOf(before), week)
-    ? []
-    : [ask([{ _tag: "SaveDraft", week }], null)];
+  const rows = Editing.undatedRows(after);
+  const requests: Requests = [
+    ...(Editing.sameWeek(Editing.weekOf(before), week)
+      ? []
+      : [{ _tag: "SaveDraft", week } as const]),
+    ...(Editing.sameRows(Editing.undatedRows(before), rows)
+      ? []
+      : [{ _tag: "KeepUndated", rows } as const]),
+  ];
+  return requests.length === 0 ? [] : [ask(requests, null)];
 };
 
 const timeOf = ({ time }: Editing.Row) => (time === null ? "" : showTime(time));
@@ -209,7 +220,9 @@ const update = EditorDef.update({
     return $.evolve({ editing }).run(...save($.model.editing, editing));
   },
   ClickedCancel: ($) =>
-    $.evolve({ failure: null }).run(ask([{ _tag: "DiscardDraft" }], Ending.Dropped())),
+    $.evolve({ failure: null }).run(
+      ask([{ _tag: "DiscardDraft" }, FORGET_UNDATED], Ending.Dropped()),
+    ),
   ClickedApply: ($) => {
     const row = Editing.withoutTime($.model.editing);
     if (row !== undefined) {
@@ -379,9 +392,10 @@ const footer = EditorDef.fragment((h, model: EditorModel, settled: Settled) => {
 
 export const Editor = EditorDef.make({
   init: ($) => {
-    const { live, draft, initialDay, initialAdd } = $.props;
-    const editing =
-      initialDay === null ? Editing.resume(live, draft) : Editing.start(live, initialDay);
+    const { live, draft, undated, initialDay, initialAdd } = $.props;
+    const resume = () =>
+      undated.length > 0 ? Editing.resumeUndated(draft, undated) : Editing.resume(live, draft);
+    const editing = initialDay === null ? resume() : Editing.start(live, initialDay);
     const model = { editing, typing: null, needsTime: null, ending: null, failure: null };
     if (!initialAdd) return $.set(model).run(focus(Panel));
     const added = Editing.add(editing);
