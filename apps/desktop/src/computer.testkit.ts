@@ -1,0 +1,148 @@
+import * as Clock from "effect/Clock";
+import * as DateTime from "effect/DateTime";
+import * as Duration from "effect/Duration";
+import * as Effect from "effect/Effect";
+import * as FileSystem from "effect/FileSystem";
+import * as Layer from "effect/Layer";
+import * as Path from "effect/Path";
+
+import { BellEngine } from "./bells/bellEngine.ts";
+import { layerDatabase } from "./bells/database.ts";
+import { LocalClock } from "./bells/localClock.ts";
+import { LocalTime, type Weekday } from "./bells/localTime.ts";
+import { RingRecord } from "./bells/ringRecord.ts";
+import { type Bell, DayPlanId, everyDay, ScheduleId } from "./bells/schedule.ts";
+import { Schedules } from "./bells/schedules.ts";
+import {
+  NoSpeaker,
+  PlayerFailed,
+  type Sound,
+  SoundFile,
+  SoundPlayer,
+  SoundUnplayable,
+} from "./bells/soundPlayer.ts";
+
+const BUILT_IN = "built-in";
+
+/**
+ * A computer whose wall clock, time zone, and speaker the test controls. The timers run on the
+ * `TestClock`, so the wall clock can jump while they stand still, as it does in a sleep.
+ */
+export const makeComputer = Effect.fnUntraced(function* (zone: string, wallClock: string) {
+  const fs = yield* FileSystem.FileSystem;
+  const folder = yield* fs.makeTempDirectoryScoped();
+  const database = (yield* Path.Path).join(folder, "genta.db");
+
+  const computer = {
+    zone,
+    wallOffset: 0,
+    speaker: true,
+    playerBreaks: false,
+    preparation: Duration.zero,
+    stopping: Duration.zero,
+    warmBreaks: false,
+    soundLength: Duration.seconds(10),
+    unplayable: new Set<string | null>(),
+    /** Every sound that started, with the minute that the wall clock showed. */
+    heard: new Array<string>(),
+    cut: new Array<string>(),
+    warmed: new Array<string>(),
+    asked: new Array<string>(),
+  };
+
+  const clock = LocalClock.make({
+    millis: Effect.map(Clock.currentTimeMillis, (millis) => millis + computer.wallOffset),
+    zone: Effect.sync(() => DateTime.zoneMakeNamedUnsafe(computer.zone)),
+  });
+
+  const play = Effect.fn("computer.play")(function* (sound: Sound) {
+    const name = sound ?? BUILT_IN;
+    computer.heard.push(`${yield* clock.minute} ${name}`);
+    yield* computer.playerBreaks
+      ? new PlayerFailed({ cause: "The window closed" })
+      : Effect.onInterrupt(Effect.sleep(computer.soundLength), () =>
+          Effect.andThen(
+            Effect.sleep(computer.stopping),
+            Effect.sync(() => computer.cut.push(name)),
+          ),
+        );
+  });
+
+  const player = SoundPlayer.of({
+    warm: Effect.flatMap(clock.minute, (minute) => {
+      computer.warmed.push(minute);
+      return computer.warmBreaks ? Effect.die("The window crashed") : Effect.void;
+    }),
+    ready: Effect.fn("computer.ready")(function* (sound) {
+      computer.asked.push(sound ?? BUILT_IN);
+      yield* Effect.sleep(computer.preparation);
+      if (!computer.speaker) return yield* new NoSpeaker();
+      if (computer.unplayable.has(sound)) {
+        return yield* new SoundUnplayable({ cause: "The file is damaged" });
+      }
+      return { play: play(sound) };
+    }),
+  });
+
+  /**
+   * Runs Genta on the database file until the effect ends. Each write waits for the disk, which is
+   * slow on some CI computers. So a long test without a restart runs on `:memory:`.
+   */
+  const runGenta = (file: string) =>
+    Effect.provide(
+      BellEngine.layer.pipe(
+        Layer.provideMerge(RingRecord.layer),
+        Layer.provideMerge(Schedules.layer),
+        Layer.provideMerge(layerDatabase(file)),
+        Layer.provide(Layer.succeed(LocalClock, clock)),
+        Layer.provide(Layer.succeed(SoundPlayer, player)),
+      ),
+      { local: true },
+    );
+
+  const setWallClock = Effect.fnUntraced(function* (text: string) {
+    const instant = DateTime.makeZonedUnsafe(text.replace(" ", "T"), {
+      timeZone: computer.zone,
+      adjustForTimeZone: true,
+    });
+    computer.wallOffset = DateTime.toEpochMillis(instant) - (yield* Clock.currentTimeMillis);
+  });
+  yield* setWallClock(wallClock);
+
+  return { computer, database, runGenta: runGenta(database), runGentaOn: runGenta, setWallClock };
+});
+
+export const bell = (time: string, name = "Masuk", sound?: string): Bell => ({
+  time: LocalTime.make(time),
+  name,
+  sound: sound === undefined ? null : SoundFile.make(sound),
+});
+
+const SCHOOL = ScheduleId.make("school");
+
+export const save = Effect.fnUntraced(function* (
+  week: Partial<Record<Weekday, ReadonlyArray<Bell>>>,
+) {
+  const schedules = yield* Schedules;
+  yield* Effect.all(
+    everyDay((day) =>
+      schedules.saveDayPlan({ id: DayPlanId.make(day), name: day, bells: week[day] ?? [] }),
+    ),
+  );
+  yield* schedules.saveSchedule({
+    id: SCHOOL,
+    name: "Reguler",
+    ...everyDay((day) => DayPlanId.make(day)),
+  });
+});
+
+export const publish = Effect.fnUntraced(function* (
+  week: Partial<Record<Weekday, ReadonlyArray<Bell>>>,
+) {
+  yield* save(week);
+  yield* (yield* RingRecord).publish(SCHOOL);
+});
+
+export const JAKARTA = "Asia/Jakarta";
+export const MONDAY = "2027-01-18";
+export const TUESDAY = "2027-01-19";
