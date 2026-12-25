@@ -47,7 +47,6 @@ export const watchSpeaker = Effect.fn("watchSpeaker")(function* (player: SoundPl
       );
     });
 
-  /** Learns from a use of the player. */
   const learnFrom = <A, E extends PlayerError, R>(use: Effect.Effect<A, E, R>) =>
     use.pipe(
       Effect.tap(() => learn("present")),
