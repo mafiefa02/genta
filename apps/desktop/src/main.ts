@@ -1,7 +1,10 @@
+import * as NodeFileSystem from "@effect/platform-node/NodeFileSystem";
+import * as NodePathService from "@effect/platform-node/NodePath";
 import * as Config from "effect/Config";
 import * as Effect from "effect/Effect";
 import * as Exit from "effect/Exit";
 import * as FiberSet from "effect/FiberSet";
+import * as Layer from "effect/Layer";
 import * as Option from "effect/Option";
 import * as Electron from "electron";
 // oxlint-disable-next-line effecttsgo/node-builtin-import -- Electron takes plain Node paths.
@@ -15,7 +18,7 @@ import { makeNotifications } from "./notifications.ts";
 import { NO_BELLS } from "./screen/problems.ts";
 import { readSettings } from "./settings.ts";
 import { answerSmokeChecks } from "./smokeHook.ts";
-import { soundPlayerLive } from "./sound/soundPlayerLive.ts";
+import { soundPlayerLive, soundsFolder } from "./sound/soundPlayerLive.ts";
 import {
   canStartAtLogin,
   registerAtLogin,
@@ -57,7 +60,10 @@ const main = Effect.gen(function* () {
   // The bells do not wait for it.
   yield* Effect.forkScoped(followTimeZone);
   const engine = yield* Effect.exit(
-    startEngine(NodePath.join(Electron.app.getPath("userData"), "genta.db")),
+    startEngine({
+      databaseFile: NodePath.join(Electron.app.getPath("userData"), "genta.db"),
+      soundsFolder: soundsFolder(),
+    }),
   );
   if (Exit.isFailure(engine)) yield* Effect.logError(engine.cause);
 
@@ -92,7 +98,7 @@ const main = Effect.gen(function* () {
   yield* holdUntilQuit;
 }).pipe(
   // oxlint-disable-next-line effecttsgo/strict-effect-provide -- this is the entry point
-  Effect.provide(soundPlayerLive),
+  Effect.provide(Layer.mergeAll(soundPlayerLive, NodeFileSystem.layer, NodePathService.layer)),
   Effect.scoped,
   Effect.tapCause((cause) => Effect.logError(cause)),
   Effect.onExit((exit) => Effect.sync(() => Electron.app.exit(Exit.isSuccess(exit) ? 0 : 1))),

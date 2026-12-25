@@ -19,16 +19,21 @@ const noSpeaker = Layer.succeed(
 /** A folder in the place of the database, which SQLite cannot open. */
 const makeBlockedDatabase = Effect.gen(function* () {
   const fs = yield* FileSystem.FileSystem;
-  const database = (yield* Path.Path).join(yield* fs.makeTempDirectoryScoped(), "genta.db");
-  yield* fs.makeDirectory(database);
-  return { database, unblock: fs.remove(database, { recursive: true }) };
+  const path = yield* Path.Path;
+  const folder = yield* fs.makeTempDirectoryScoped();
+  const databaseFile = path.join(folder, "genta.db");
+  yield* fs.makeDirectory(databaseFile);
+  return {
+    files: { databaseFile, soundsFolder: path.join(folder, "sounds") },
+    unblock: fs.remove(databaseFile, { recursive: true }),
+  };
 });
 
 layer(Layer.merge(NodeServices.layer, noSpeaker))("startEngine", (it) => {
   it.effect("starts once the database can be opened, without a restart of Genta", () =>
     Effect.gen(function* () {
-      const { database, unblock } = yield* makeBlockedDatabase;
-      const engine = yield* Effect.forkScoped(Effect.exit(startEngine(database)));
+      const { files, unblock } = yield* makeBlockedDatabase;
+      const engine = yield* Effect.forkScoped(Effect.exit(startEngine(files)));
       yield* TestClock.adjust(0);
       yield* unblock;
       yield* TestClock.adjust("1 second");
@@ -38,8 +43,8 @@ layer(Layer.merge(NodeServices.layer, noSpeaker))("startEngine", (it) => {
 
   it.effect("gives up after a few seconds when the database stays shut", () =>
     Effect.gen(function* () {
-      const { database } = yield* makeBlockedDatabase;
-      const engine = yield* Effect.forkScoped(Effect.exit(startEngine(database)));
+      const { files } = yield* makeBlockedDatabase;
+      const engine = yield* Effect.forkScoped(Effect.exit(startEngine(files)));
       yield* TestClock.adjust("5 seconds");
       assert.isTrue(Exit.isFailure(yield* Fiber.join(engine)));
     }),

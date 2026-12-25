@@ -49,6 +49,7 @@ layer(NodeServices.layer)("Screen", (it) => {
           volume: Volume.make(100),
           speaker: "present",
           health: { _tag: "Working" },
+          sounds: { usual: { live: null, draft: null }, added: [], heard: null },
         });
         yield* run({ _tag: "Publish" });
         yield* run({ _tag: "DiscardDraft" });

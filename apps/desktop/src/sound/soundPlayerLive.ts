@@ -27,11 +27,12 @@ const PATIENCE = "15 seconds";
 
 const decodeEvent = Schema.decodeUnknownEffect(SoundEvent);
 
+/** Where Genta keeps the sounds that a person brought in. */
+export const soundsFolder = () => NodePath.join(Electron.app.getPath("userData"), "sounds");
+
 const soundUrl = (sound: Sound) => {
   const file =
-    sound === null
-      ? NodePath.join(assets, "bell.mp3")
-      : NodePath.join(Electron.app.getPath("userData"), "sounds", sound);
+    sound === null ? NodePath.join(assets, "bell.mp3") : NodePath.join(soundsFolder(), sound);
   return NodeURL.pathToFileURL(file).href;
 };
 
