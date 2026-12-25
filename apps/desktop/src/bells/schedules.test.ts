@@ -5,7 +5,15 @@ import * as Schema from "effect/Schema";
 
 import { layerDatabase } from "./database.ts";
 import { LocalTime } from "./localTime.ts";
-import { type DayPlan, DayPlanId, everyDay, type Schedule, ScheduleId } from "./schedule.ts";
+import {
+  type DayPlan,
+  DayPlanId,
+  everyDay,
+  NO_DATES,
+  type Schedule,
+  ScheduleId,
+  SHIPPED_BELL,
+} from "./schedule.ts";
 import { Schedules } from "./schedules.ts";
 import { SoundFile } from "./soundPlayer.ts";
 
@@ -25,6 +33,8 @@ const regular: DayPlan = {
 const semester: Schedule = {
   id: ScheduleId.make("semester"),
   name: "Semester 1",
+  sound: SoundFile.make("lonceng.mp3"),
+  calendar: NO_DATES,
   ...everyDay((day) => (day === "sunday" ? null : regular.id)),
 };
 
@@ -53,9 +63,16 @@ it.each(["Bel #1 50%.mp3", "bel.sekolah.mp3", "..mp3"])("takes the sound name %j
   assert.isTrue(isSoundFile(name));
 });
 
-it.each(["", "..", "a/b.mp3", "a\\b.mp3", "C:bel.mp3", "bel.mp3:x", "bel\n.mp3", "bel.mp3\0"])(
-  "refuses the sound name %j",
-  (name) => {
-    assert.isFalse(isSoundFile(name));
-  },
-);
+it.each([
+  SHIPPED_BELL,
+  "",
+  "..",
+  "a/b.mp3",
+  "a\\b.mp3",
+  "C:bel.mp3",
+  "bel.mp3:x",
+  "bel\n.mp3",
+  "bel.mp3\0",
+])("refuses the sound name %j", (name) => {
+  assert.isFalse(isSoundFile(name));
+});

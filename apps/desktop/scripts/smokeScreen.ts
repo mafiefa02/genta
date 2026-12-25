@@ -5,6 +5,7 @@ import * as NodeTimersPromises from "node:timers/promises";
 import { addMinutes, dateOf, type LocalMinute, timeOf, weekdayOf } from "../src/bells/localTime.ts";
 import type { Snapshot } from "../src/screen/contract.ts";
 import { PAGE_BACKGROUND } from "../src/pageBackground.ts";
+import { MUTED_TODAY, VOLUME_ZERO } from "../src/screen/problems.ts";
 import { openScreen, type ScreenPage } from "./screenPage.ts";
 import {
   type App,
@@ -19,6 +20,7 @@ import {
 import { expectRing, MINUTE_MS, ringBecomes } from "./smokeBells.ts";
 import { lastUpdate, subscribePage } from "./smokeBridge.ts";
 import { BELL_MS, SPEAKER_LAG_MS } from "./smokeSounds.ts";
+import { checkTrayIcon, expectCalmTray, expectOnHover, expectTray } from "./smokeTray.ts";
 import { saveWindowPicture, switchTheme, type Theme } from "./windowsLook.ts";
 import type { SpeakerMeter } from "./windowsSpeaker.ts";
 
@@ -68,7 +70,7 @@ export const checkFirstRun = async (app: App) => {
   screen.close();
 };
 
-const shownSnapshot = (app: App, what: string, holds: (snapshot: Snapshot) => boolean) =>
+export const shownSnapshot = (app: App, what: string, holds: (snapshot: Snapshot) => boolean) =>
   waitFor(`the window to hear that ${what}`, async () => {
     const update = await lastUpdate(app);
     return update?._tag === "Snapshot" && holds(update.snapshot) ? update.snapshot : undefined;
@@ -77,7 +79,7 @@ const shownSnapshot = (app: App, what: string, holds: (snapshot: Snapshot) => bo
 type NamedBell = { readonly minute: LocalMinute; readonly name: string };
 type DueBell = NamedBell & { readonly start: number };
 
-const shownTime = (minute: LocalMinute) => timeOf(minute).replace(":", ".");
+export const shownTime = (minute: LocalMinute) => timeOf(minute).replace(":", ".");
 
 const Row = Schema.Struct({
   html: Schema.String,
@@ -177,12 +179,12 @@ const nextBells = async (app: App) => {
   return nextBells(app);
 };
 
-const dayName = (minute: LocalMinute) =>
+export const dayName = (minute: LocalMinute) =>
   new Intl.DateTimeFormat("id-ID", { weekday: "long", timeZone: "UTC" }).format(
     new Date(`${dateOf(minute)}T00:00:00Z`),
   );
 
-const typeIntoBell = async (screen: ScreenPage, { minute, name }: NamedBell) => {
+export const typeIntoBell = async (screen: ScreenPage, { minute, name }: NamedBell) => {
   await screen.type(/^Jam/, shownTime(minute));
   await screen.pressEnter();
   await screen.type(/^Nama bel/, name);
@@ -246,7 +248,7 @@ export const checkVolumeZero = async (
   await screen.drag(VOLUME, "lowest");
   await shownSnapshot(app, "the volume is 0", ({ volume }) => volume === 0);
   if (Date.now() >= silent.start) throw new Error("The volume reached 0 too late.");
-  await screen.find("heading", "Volume 0, bel senyap");
+  await screen.find("heading", VOLUME_ZERO);
   if (!(await screen.isOff("button", "Bunyikan bel"))) {
     throw new Error("Bunyikan bel can be clicked at volume 0.");
   }
@@ -256,6 +258,7 @@ export const checkVolumeZero = async (
   await expectRing(app, { minute: silent.minute, status: "muted", problem: null });
   await shownSnapshot(app, "volume 0 silenced a bell", (now) => statusOf(now, silent) === "muted");
   await rowSays(screen, silent, "Senyap");
+  await expectTray(app, `Genta\n${VOLUME_ZERO}`, "Buka Genta");
   await showBothThemes(app, screen, "volume-0");
 };
 
@@ -328,6 +331,9 @@ export const checkScreen = async (app: App, meter: SpeakerMeter | undefined) => 
   if (Date.now() >= muted.start) throw new Error("The mute came too late.");
   await sleepUntil(muted.start);
   await mutedBecomes("muted");
+  await expectTray(app, `Genta\n${MUTED_TODAY}`, "Buka Genta");
+  await checkTrayIcon(app, "silent");
+  await expectOnHover(app, `Genta\n${MUTED_TODAY}`, "tray-tooltip-silent");
   await sleepUntil(muted.start + 40_000);
   await screen.click("button", "Batalkan senyap");
   await screen.find("button", "Senyapkan hari ini");
@@ -367,6 +373,8 @@ export const checkScreen = async (app: App, meter: SpeakerMeter | undefined) => 
   }
   await rowSays(screen, silent, "Senyap");
   await rowSays(screen, kept, "Berikutnya");
+  await expectCalmTray(app);
+  console.log("ok: the tray says that the day is muted or the volume is 0, until neither is true");
   const keptBecomes = await watchRow(app, screen, kept);
   await sleepUntil(kept.start);
   await ringBecomes(app, kept.minute, "rang");
@@ -400,9 +408,8 @@ export const checkScreen = async (app: App, meter: SpeakerMeter | undefined) => 
 const SPEAKER_GONE = /pengeras suara/i;
 const PANEL = `getComputedStyle(document.querySelector('[aria-label="Sekarang"]')).backgroundColor`;
 
-/** Needs a Genta in the tray whose speaker is gone. Gives the check for when it is back. */
+/** Needs an open window and no speaker. Gives the check for when the speaker is back. */
 export const checkSpeakerGone = async (app: App) => {
-  await launchAgain(app);
   const screen = await openScreen(app);
   await subscribePage(app);
   await shownSnapshot(app, "the speaker is gone", ({ speaker }) => speaker === "absent");

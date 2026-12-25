@@ -22,9 +22,12 @@ Genta rings scheduled bells from an ordinary Windows computer, for any place tha
 
 ## Model
 
-- A **day plan** is a list of bells: a time, a name, and a sound.
-- A **schedule** gives each weekday a day plan, or no bells.
-- The **calendar** picks the schedule for each date. A holiday has no bells. A date range, such as Ramadan, replaces the regular schedule and ends by itself.
+- A **bell** is a time, a name, and a sound.
+- The **usual week** gives each weekday a list of bells, or none.
+- The **calendar** says which dates differ. A row covers one date or a range, and has a name. Without bells it is a day off, and with bells it has a week of its own, such as the hours of Ramadan. It ends by itself. A day off beats a row with bells, and a row with bells beats the usual week.
+- A **later start** replaces the usual week from a date on, for good.
+
+[bell-engine.md](bell-engine.md) says how these decide what rings. There is no repeat every year, no month grid, and no library of saved weeks.
 
 ## Phases
 

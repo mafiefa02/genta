@@ -8,7 +8,7 @@ import { rightClickTray, showTrayIcon } from "./windowsTray.ts";
 const LABEL = "Jalankan saat Windows dimulai";
 
 const readCheckbox = async (app: App) => {
-  const { items, timesOpened } = await app.trayMenu();
+  const { items, timesOpened } = await app.tray();
   const item = items.find(({ label }) => label === LABEL);
   if (item === undefined) throw new Error(`The tray menu has no "${LABEL}".`);
   return { checked: item.checked, timesOpened };
@@ -24,7 +24,7 @@ const expectCheckbox = async (app: App, checked: boolean) => {
 };
 
 /** The taskbar moves its icons when one is added, so a first click can miss. */
-const openMenu = async (app: App) => {
+export const openMenu = async (app: App, picture: string) => {
   const { timesOpened } = await readCheckbox(app);
   showTrayIcon();
   await NodeTimersPromises.setTimeout(2000);
@@ -34,7 +34,7 @@ const openMenu = async (app: App) => {
       clicked = rightClickTray(app.pid);
       await NodeTimersPromises.setTimeout(1000);
       // Before the read, which closes the menu.
-      savePicture("tray-menu", saveScreenPicture);
+      savePicture(picture, saveScreenPicture);
       return (await readCheckbox(app)).timesOpened > timesOpened ? true : undefined;
     });
   } catch (cause) {
@@ -74,7 +74,7 @@ export const checkEntryStaysAway = async (app: App) => {
 export const disableEntry = async (app: App) => {
   await expectCheckbox(app, true);
   disableLoginEntry();
-  await openMenu(app);
+  await openMenu(app, "tray-menu");
   await expectCheckbox(app, false);
   console.log(
     "ok: a right click on the tray icon opens the menu, which then has the true checkbox",

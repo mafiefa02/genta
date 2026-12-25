@@ -377,14 +377,24 @@ export const startApp = async (args: ReadonlyArray<string>) => {
       return reply.taken;
     },
     /** Reads the menu as it is, and closes it when it is open. Only an opening refreshes it. */
-    trayMenu: async () => {
-      send({ _tag: "ReadTrayMenu" });
+    tray: async () => {
+      send({ _tag: "ReadTray" });
       const reply = await nextReply();
-      if (typeof reply === "string" || reply._tag !== "TrayMenu") throw unexpected(reply);
+      if (typeof reply === "string" || reply._tag !== "Tray") throw unexpected(reply);
       return reply;
     },
     clickTray: async (label: string) => {
       send({ _tag: "ClickTrayMenu", label });
+      await replyIs("Clicked");
+    },
+    notifications: async () => {
+      send({ _tag: "ReadNotifications" });
+      const reply = await nextReply();
+      if (typeof reply === "string" || reply._tag !== "Notifications") throw unexpected(reply);
+      return reply.kept;
+    },
+    clickNotification: async (title: string) => {
+      send({ _tag: "ClickNotification", title });
       await replyIs("Clicked");
     },
   };

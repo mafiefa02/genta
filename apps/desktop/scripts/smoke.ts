@@ -5,6 +5,7 @@
 import * as NodeFS from "node:fs";
 import * as NodePath from "node:path";
 
+import { NO_BELLS } from "../src/screen/problems.ts";
 import {
   closeWindow,
   endEverything,
@@ -25,13 +26,16 @@ import {
 } from "./smokeApp.ts";
 import { checkBells, checkTimeZone } from "./smokeBells.ts";
 import { checkBridge, checkUpdatesStop } from "./smokeBridge.ts";
+import { checkCalendar, typeBellsOfToday } from "./smokeCalendar.ts";
 import {
   checkDisabledEntry,
   checkEntryStaysAway,
   checkFirstEntry,
   disableEntry,
 } from "./smokeLogin.ts";
+import { checkOwnSounds } from "./smokeOwnSounds.ts";
 import { checkFirstRun, checkScreen, checkSpeakerGone } from "./smokeScreen.ts";
+import { checkSoundScreen } from "./smokeSoundScreen.ts";
 import { checkSounds } from "./smokeSounds.ts";
 import { forgetLoginEntry } from "./windowsLogin.ts";
 import { startSpeakerMeter } from "./windowsSpeaker.ts";
@@ -67,9 +71,13 @@ const checkBrokenDatabase = async () => {
 
   const app = await startApp([]);
   await waitFor("the message that no bell will ring", async () =>
-    textOfWindows(app.pid).includes("Genta tidak dapat membunyikan bel.") ? true : undefined,
+    textOfWindows(app.pid).includes(NO_BELLS.title) ? true : undefined,
   );
   await hasNoWindow(app);
+  const { tooltip, items } = await app.tray();
+  if (!tooltip.includes("tidak ada bel yang akan berbunyi") || items[0]?.label !== NO_BELLS.title) {
+    throw new Error(`Without a database, the tray says "${tooltip}".`);
+  }
   await quitFromTray(app);
   console.log("ok: Genta says that it cannot open a damaged database, and its tray still quits it");
 };
@@ -106,11 +114,15 @@ try {
   // The screen is a new one, so this also checks a second connection.
   await launchAgain(first);
   await checkScreen(first, meter);
+  await checkOwnSounds(first, meter);
+  await checkSoundScreen(first, meter);
+  await checkCalendar(first, meter);
 
   const { app: last, checkRecord } = await checkBells({
     app: first,
     meter,
     startArgs: ["--start-in-tray"],
+    typeBells: typeBellsOfToday,
     onRestart: async (app) => {
       await visiblePage(app);
       if (isInstalled) await checkEntryStaysAway(app);

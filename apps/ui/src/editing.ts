@@ -7,7 +7,7 @@ import * as Schema from "effect/Schema";
 
 import { WEEKDAYS } from "./words.ts";
 
-const Row = Schema.Struct({
+export const Row = Schema.Struct({
   id: Schema.Int,
   time: Schema.NullOr(LocalTime),
   name: Schema.String,
@@ -41,6 +41,8 @@ export type Editing = typeof Editing.Type;
 const sameBells = Schema.toEquivalence(Bells);
 export const sameWeek = Schema.toEquivalence(Week);
 
+export const isEmpty = (week: Week) => WEEKDAYS.every((day) => week[day].length === 0);
+
 const NAMELESS = "Bel";
 
 const HOUR_AND_MINUTE = /^(\d{1,2})(?:[.,: ]?(\d{2}))?$/;
@@ -58,7 +60,8 @@ export const isNoSuchTime = (typed: string) =>
   HOUR_AND_MINUTE.test(typed.trim()) && parseTime(typed) === undefined;
 
 /** An untouched new row. It is not a bell yet. */
-export const isBlank = (row: Row) => row.suggested && row.name === "" && row.mistyped === null;
+export const isBlank = ({ suggested, name, mistyped, sound }: Row) =>
+  suggested && name === "" && mistyped === null && sound === null;
 
 const byTime = Order.mapInput(Order.String, (row: Row) => row.time ?? "24:00");
 const inOrder = (rows: ReadonlyArray<Row>) => Arr.sort(rows, byTime);
@@ -84,11 +87,38 @@ const edit = (
 /** Starts from the bells of `day`, for every day that has the same bells. */
 export const start = (live: Week, day: Weekday): Editing => {
   const bells = live[day];
-  const isEmpty = WEEKDAYS.every((each) => live[each].length === 0);
   const same = WEEKDAYS.filter((each) => sameBells(live[each], bells));
-  const days = isEmpty ? [] : bells.length === 0 ? [day] : same;
+  const days = isEmpty(live) ? [] : bells.length === 0 ? [day] : same;
   return edit(bells, { base: live, origin: bells, days });
 };
+
+/**
+ * Starts the bells of dates that have none of their own. They are a copy of the usual ones, and the
+ * list begins with the bells that most of the days share.
+ */
+export const startCopy = (usual: Week, days: ReadonlyArray<Weekday>): Editing => {
+  const daysLike = (day: Weekday, among: ReadonlyArray<Weekday>) =>
+    among.filter((each) => sameBells(usual[each], usual[day]));
+  const largest = (among: ReadonlyArray<Weekday>) =>
+    among
+      .filter((day) => usual[day].length > 0)
+      .map((day) => daysLike(day, among))
+      .reduce((most, some) => (some.length > most.length ? some : most), []);
+  const [first] = largest(days);
+  if (first !== undefined) {
+    return edit(usual[first], { base: usual, origin: usual[first], days: daysLike(first, days) });
+  }
+  // A Saturday that is worked for once has no usual bells, and it needs those of a working day.
+  const [model] = largest(WEEKDAYS);
+  const bells = model === undefined ? [] : usual[model];
+  return edit(bells, { base: usual, origin: [], days });
+};
+
+/** The days that the user did not pick, and that still ring as usual. */
+export const daysAsUsual = ({ base, days }: Editing, usual: Week, among: ReadonlyArray<Weekday>) =>
+  among.filter(
+    (day) => !days.includes(day) && usual[day].length > 0 && sameBells(base[day], usual[day]),
+  );
 
 export const changedDays = (live: Week, draft: Week) =>
   WEEKDAYS.filter((day) => !sameBells(live[day], draft[day]));
@@ -102,6 +132,20 @@ export const resume = (live: Week, draft: Week): Editing => {
   const isOneList = days.every((day) => sameBells(live[day], live[first]));
   return edit(draft[first], { base, origin: isOneList && !isCopy ? live[first] : null, days });
 };
+
+/** The rows of a list without a day. The week has no place for them, so the page keeps them itself. */
+export const undatedRows = ({ days, rows }: Editing) =>
+  days.length > 0 ? [] : rows.filter((row) => !isBlank(row));
+
+/** Goes on with a list that has no day yet. The other changes of the draft stay in it. */
+export const resumeUndated = (draft: Week, rows: ReadonlyArray<Row>): Editing => ({
+  base: draft,
+  origin: null,
+  days: [],
+  rows,
+  cleared: null,
+  nextId: Math.max(...rows.map(({ id }) => id)) + 1,
+});
 
 /** The whole week with the list on its days, which is what Genta saves. */
 export const weekOf = ({ base, days, rows }: Editing): Week => {
@@ -121,12 +165,13 @@ export const isChanged = (editing: Editing, live: Week) =>
 
 /** The picked days whose bells the user loses, because the list is empty or grew out of others. */
 export const losses = (editing: Editing, live: Week) => {
-  const isEmpty = !hasBells(editing);
+  const isCleared = !hasBells(editing);
   const { origin } = editing;
   const days = editing.days.filter(
-    (day) => live[day].length > 0 && (isEmpty || origin === null || !sameBells(live[day], origin)),
+    (day) =>
+      live[day].length > 0 && (isCleared || origin === null || !sameBells(live[day], origin)),
   );
-  return { isEmpty, days };
+  return { isEmpty: isCleared, days };
 };
 
 const change = (editing: Editing, id: number, fields: Partial<Row>): Editing => ({
@@ -157,6 +202,9 @@ export const setName = (editing: Editing, id: number, typed: string) => {
   // Nobody can tell two nameless bells apart, so a bell that had a name never loses it.
   return change(editing, id, { name: name === "" && row?.name !== "" ? NAMELESS : name });
 };
+
+export const setSound = (editing: Editing, id: number, sound: Row["sound"]) =>
+  change(editing, id, { sound });
 
 const minutesOf = (time: LocalTime) => Number(time.slice(0, 2)) * 60 + Number(time.slice(3));
 

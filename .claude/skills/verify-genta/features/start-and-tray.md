@@ -22,10 +22,10 @@ Genta starts with Windows, stays in the tray, and says so when it cannot ring be
 Preconditions: the installed app on Windows. `smoke.ts` first removes an old login entry, so the run sees a first start.
 
 - **First run.** The `Run` key of the current user holds `"<path>\Genta.exe" --start-in-tray`.
-- **Checkbox.** `app.trayMenu` reads the true value before anyone has opened the menu. `app.clickTray` clicks the real menu item, and `readLoginEntry` reads the registry after it.
-- **Task Manager.** `disableLoginEntry` writes the bytes that Task Manager writes to `StartupApproved\Run`. `showTrayIcon` takes the icon out from behind the arrow of the taskbar. `rightClickTray` then moves the mouse to the icon and clicks its right button. The menu opens, and `app.trayMenu` reads the checkbox. After a restart, the bytes are the same.
+- **Checkbox.** `app.tray` reads the true value before anyone has opened the menu. `app.clickTray` clicks the real menu item, and `readLoginEntry` reads the registry after it.
+- **Task Manager.** `disableLoginEntry` writes the bytes that Task Manager writes to `StartupApproved\Run`. `showTrayIcon` takes the icon out from behind the arrow of the taskbar. `rightClickTray` then moves the mouse to the icon and clicks its right button. The menu opens, and `app.tray` reads the checkbox. After a restart, the bytes are the same.
 - **Start at login.** Start Genta with `--start-in-tray`. DevTools lists no page.
-- **Damaged database.** Overwrite `genta.db` in the profile while Genta is off. UI Automation reads "Genta tidak dapat membunyikan bel." from the dialog.
+- **Damaged database.** Overwrite `genta.db` in the profile while Genta is off. UI Automation reads "Genta tidak dapat membunyikan bel." from the dialog, and the tray says it too.
 
 ## Gotchas
 

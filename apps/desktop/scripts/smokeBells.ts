@@ -2,7 +2,6 @@ import * as DateTime from "effect/DateTime";
 import * as NodeTimersPromises from "node:timers/promises";
 
 import { addMinutes, dateOf, type LocalMinute, minuteOf, timeOf } from "../src/bells/localTime.ts";
-import { everyDay } from "../src/bells/schedule.ts";
 import {
   type App,
   hasNoWindow,
@@ -13,13 +12,13 @@ import {
   startApp,
   waitFor,
 } from "./smokeApp.ts";
-import { commandFromPage, lastUpdate, subscribePage } from "./smokeBridge.ts";
+import { lastUpdate, subscribePage } from "./smokeBridge.ts";
 import { SPEAKER_LAG_MS, withoutSpeakers } from "./smokeSounds.ts";
+import { expectCalmTray } from "./smokeTray.ts";
+import { checkCalmAgain, checkWarnings } from "./smokeWarnings.ts";
 import type { SpeakerMeter } from "./windowsSpeaker.ts";
 
 export const MINUTE_MS = 60_000;
-// Publishing takes a moment, and the engine opens the player in the minute before a bell.
-const HEAD_START_MS = 15_000;
 // The engine looks at the clock every five seconds.
 const NEXT_LOOK_MS = 7000;
 
@@ -56,38 +55,53 @@ export const ringBecomes = async (app: App, minute: LocalMinute, status: string)
   }
 };
 
-const publishBells = async (app: App) => {
+// Room to type five bells, and for the player that opens in the minute before the first one.
+const TIME_TO_TYPE_MS = 40_000;
+
+/** Waits until this much of the minute is left, and gives the start of the next one. */
+export const waitForRoom = async (needed: number) => {
   const left = MINUTE_MS - (Date.now() % MINUTE_MS);
-  if (left < HEAD_START_MS) await NodeTimersPromises.setTimeout(left + 100);
-  const firstStart = Math.ceil(Date.now() / MINUTE_MS) * MINUTE_MS;
+  if (left < needed) await NodeTimersPromises.setTimeout(left + 100);
+  return Math.ceil(Date.now() / MINUTE_MS) * MINUTE_MS;
+};
+
+/** The bells belong to today alone. */
+const publishBells = async ({ app, meter, typeBells }: Options) => {
+  const firstStart = await waitForRoom(TIME_TO_TYPE_MS);
   const now = await app.clock();
   const bells = [
     { minute: addMinutes(now, 1), start: firstStart },
     { minute: addMinutes(now, 2), start: firstStart + MINUTE_MS },
     { minute: addMinutes(now, 3), start: firstStart + 2 * MINUTE_MS },
+    // The free minute before each of these leaves time for a warning, and for the window.
+    { minute: addMinutes(now, 5), start: firstStart + 4 * MINUTE_MS },
+    { minute: addMinutes(now, 8), start: firstStart + 7 * MINUTE_MS },
   ] as const;
-
-  const today = bells.map(({ minute }) => ({
-    time: timeOf(minute),
+  // Without a meter, nobody takes the speaker away, and the last two would ring into later checks.
+  const today = (meter === undefined ? bells.slice(0, 3) : bells).map(({ minute }) => ({
+    minute,
     name: `Bel ${minute}`,
-    sound: null,
   }));
-  await commandFromPage(app, { _tag: "SaveDraft", week: everyDay(() => today) });
-  await commandFromPage(app, { _tag: "Publish" });
+  await typeBells(app, today);
+  if (Date.now() >= firstStart) throw new Error("The bells of today were ready too late.");
   return bells;
 };
+
+export type TypedBell = { readonly minute: LocalMinute; readonly name: string };
 
 type Options = {
   readonly app: App;
   readonly meter: SpeakerMeter | undefined;
   readonly startArgs: ReadonlyArray<string>;
+  /** Makes these bells live for today alone, on the screen of the app. */
+  readonly typeBells: (app: App, bells: ReadonlyArray<TypedBell>) => Promise<void>;
   readonly onRestart: (app: App) => Promise<void>;
-  /** Runs in the minute of a bell that has no speaker. Its result runs when the speaker is back. */
+  /** Runs with an open window and no speaker. Its result runs when the speaker is back. */
   readonly onSpeakerGone: (app: App) => Promise<() => Promise<void>>;
 };
 
 /**
- * Publishes through the open window of the app. Ends with another run of Genta than it began with,
+ * Needs an open window and today as `checkCalendar` leaves it. Ends with another run of Genta than it began with,
  * because it restarts Genta during bells.
  */
 export const checkBells = async (options: Options) => {
@@ -96,7 +110,7 @@ export const checkBells = async (options: Options) => {
   // Windows still plays the end of the sound before this check.
   await NodeTimersPromises.setTimeout(SPEAKER_LAG_MS);
   const published = Date.now();
-  const [rang, cut, missed] = await publishBells(app);
+  const [rang, cut, missed, risky, back] = await publishBells(options);
   await subscribePage(app);
 
   const restart = async (minute: LocalMinute, args: ReadonlyArray<string>) => {
@@ -122,7 +136,12 @@ export const checkBells = async (options: Options) => {
   }
   const delay = heard === undefined ? "" : ` (first sound ${heard - rang.start} ms into it)`;
   await expectRing(app, { minute: rang.minute, status: "rang", problem: null });
-  console.log(`ok: a bell that the window publishes rings in its minute${delay}`);
+  console.log(`ok: a bell that somebody typed for today alone rings in its minute${delay}`);
+  const names = (await ringsOf(app, rang.minute)).map(({ name }) => name);
+  if (names.join() !== `Bel ${rang.minute}`) {
+    throw new Error(`A date with bells of its own rang ${names.join(" and ")}.`);
+  }
+  console.log("ok: a date with bells of its own rings them, and not the usual bell of that minute");
   await waitFor("the window to hear that the bell rang", async () => {
     const update = await lastUpdate(app);
     if (update?._tag !== "Snapshot") return undefined;
@@ -155,15 +174,18 @@ export const checkBells = async (options: Options) => {
     const { silentSince, checkReturn } = await withoutSpeakers(meter, async () => {
       if (Date.now() >= missed.start) throw new Error("The speaker turned off too late.");
       const since = Date.now();
-      const check = await options.onSpeakerGone(app);
       await sleepUntil(missed.start + MINUTE_MS);
-      return { silentSince: since, checkReturn: check };
+      await checkWarnings(app, { missed, risky });
+      return { silentSince: since, checkReturn: await options.onSpeakerGone(app) };
     });
     await NodeTimersPromises.setTimeout(NEXT_LOOK_MS);
     staysSilent(silentSince, "A bell without a speaker");
     await expectRing(app, { minute: missed.minute, status: "missed", problem: "no-speaker" });
+    await expectRing(app, { minute: risky.minute, status: "missed", problem: "no-speaker" });
     console.log("ok: a bell without a speaker is missed, and does not ring late");
     await checkReturn();
+    await checkCalmAgain(app, { missed, risky }, back);
+    await ringBecomes(app, back.minute, "rang");
   }
 
   const checkRecord = async (later: App) => {
@@ -171,8 +193,13 @@ export const checkBells = async (options: Options) => {
     await expectRing(later, { minute: cut.minute, status: "interrupted", problem: null });
     if (meter !== undefined) {
       await expectRing(later, { minute: missed.minute, status: "missed", problem: "no-speaker" });
+      await expectRing(later, { minute: risky.minute, status: "missed", problem: "no-speaker" });
     }
     console.log("ok: the record is still there after a quit and a start");
+    const repeated = await later.notifications();
+    if (repeated.length > 0) throw new Error(`Genta warns again: ${JSON.stringify(repeated)}.`);
+    await expectCalmTray(later);
+    console.log("ok: a start repeats no old warning");
   };
   return { app, checkRecord };
 };
