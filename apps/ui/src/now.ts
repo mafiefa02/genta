@@ -1,4 +1,8 @@
-import { dateOf as localDateOf } from "@genta/desktop/bells/localTime";
+import {
+  dateOf as localDateOf,
+  type LocalMinute,
+  timeOf as localTimeOf,
+} from "@genta/desktop/bells/localTime";
 import type { Snapshot } from "@genta/desktop/screen/contract";
 import * as DateTime from "effect/DateTime";
 
@@ -11,7 +15,10 @@ import {
 } from "./complaints.ts";
 import { AppDef, AppMessage, type AppModel, Volume } from "./definition.ts";
 import { Alert, Button, Icon } from "./parts.ts";
-import { countdown, dateOf, dayAndTime, showTime, timeOf, WEEKDAYS } from "./words.ts";
+import { countdown, dateOf, dayAndTime, showTime, timeOf, weekday, WEEKDAYS } from "./words.ts";
+
+const sentences = (...parts: ReadonlyArray<string | null>) =>
+  parts.filter((each) => each !== null).join(" ");
 
 export const isEmpty = (week: Snapshot["live"]) => WEEKDAYS.every((day) => week[day].length === 0);
 
@@ -46,6 +53,15 @@ const nextToday = ({ minute, next, muted, volume }: Snapshot) =>
     ? next
     : null;
 
+const RAISE = "Naikkan volume agar bel berbunyi.";
+
+/** Whether Genta has tried to ring a bell of this minute, and tries again. */
+const isTried = (today: Snapshot["today"], minute: LocalMinute) =>
+  today.some(
+    ({ status, problem, time }) =>
+      status === "coming" && problem !== null && time === localTimeOf(minute),
+  );
+
 const canStillRing = ({ today }: Snapshot) => today.some(({ status }) => status === "coming");
 
 /**
@@ -54,13 +70,16 @@ const canStillRing = ({ today }: Snapshot) => today.some(({ status }) => status 
  */
 const headline = (snapshot: Snapshot) => {
   const { minute, next, live, muted, today, volume } = snapshot;
-  if (isEmpty(live)) return { title: "Belum ada bel", detail: null, isOver: true };
+  if (isEmpty(live)) {
+    return { title: "Belum ada bel", detail: volume === 0 ? RAISE : null, isOver: true };
+  }
   const later = next && dayAndTime(minute, next.minute);
   const isMuted = muted && canStillRing(snapshot);
   if (volume === 0) {
     return {
       title: "Volume 0, bel senyap",
-      detail: isMuted ? "Hari ini juga disenyapkan." : null,
+      // The line break shows below the headline, and is a space everywhere else.
+      detail: isMuted ? `${RAISE}\nHari ini juga disenyapkan.` : RAISE,
       isOver: false,
     };
   }
@@ -71,8 +90,9 @@ const headline = (snapshot: Snapshot) => {
       isOver: false,
     };
   }
+  const hasBells = today.length > 0 || live[weekday(minute)].length > 0;
   return {
-    title: today.length > 0 ? "Bel hari\u00a0ini selesai" : "Tidak ada bel hari ini",
+    title: hasBells ? "Bel hari\u00a0ini selesai" : "Tidak ada bel hari ini",
     detail: later && `Berikutnya ${later}.`,
     isOver: true,
   };
@@ -108,9 +128,15 @@ const trouble = ({ contact, snapshot }: AppModel) => {
     };
   }
   if (snapshot?.speaker === "absent") {
+    const next = nextToday(snapshot);
+    const atRisk = next && `Bel ${timeOf(next.minute)} tidak akan berbunyi.`;
     return {
       title: "Pengeras suara tidak ditemukan",
-      detail: "Bel tidak akan berbunyi sampai pengeras suara disambungkan ke komputer ini.",
+      detail: sentences(
+        // Genta still rings this one when the speaker is back within the minute.
+        aboutRetry(snapshot.today)?.title ?? atRisk,
+        "Sambungkan pengeras suara ke komputer ini.",
+      ),
       why: null,
     };
   }
@@ -136,16 +162,23 @@ export const ringButton = AppDef.fragment((h, { sounding, speaker, volume }: Sna
 
 const readVolume = (value: string) => Volume.make(Number(value));
 
-/** `held` is where the user holds the slider, before Genta has taken it over. */
-export const volumeSlider = AppDef.fragment((h, held: Volume | null, snapshot: Snapshot) => {
-  const volume = held ?? snapshot.volume;
-  const isSilent = snapshot.volume === 0;
+type Slider = {
+  /** Where the user holds the slider, before Genta has taken it over. */
+  readonly held: Volume | null;
+  readonly saved: Volume;
+  /** Whether the headline already says what volume 0 does. */
+  readonly isSaid: boolean;
+};
+
+export const volumeSlider = AppDef.fragment((h, { held, saved, isSaid }: Slider) => {
+  const volume = held ?? saved;
+  const hasNote = saved === 0 && !isSaid;
   return h.div.children(
-    isSilent &&
+    hasNote &&
       h.p
         .id("volume-note")
-        .class("mt-1 text-sm text-muted-foreground")
-        .children("Naikkan agar bel berbunyi."),
+        .class("mt-1 text-sm whitespace-nowrap text-muted-foreground")
+        .children(RAISE),
     h.label.class("flex h-8 items-center gap-2.5 text-muted-foreground").children(
       "Volume",
       h.input
@@ -154,7 +187,7 @@ export const volumeSlider = AppDef.fragment((h, held: Volume | null, snapshot: S
           min: "0",
           max: "100",
           "aria-valuetext": `${volume}%`,
-          "aria-describedby": isSilent ? "volume-note" : undefined,
+          "aria-describedby": hasNote ? "volume-note" : undefined,
         })
         .class("volume")
         .style({ "--volume": `${volume}%` })
@@ -188,9 +221,6 @@ const troublePanel = AppDef.fragment((h, model: AppModel) => {
   );
 });
 
-const sentences = (...parts: ReadonlyArray<string | null>) =>
-  parts.filter((each) => each !== null).join(" ");
-
 const complaint = AppDef.fragment((h, { title, detail }: Complaint) =>
   h.p
     .key(title)
@@ -206,12 +236,12 @@ const soundingNow = AppDef.fragment((h, snapshot: Snapshot) => {
   const bell = snapshot.today.find(({ status }) => status === "ringing");
   const next = nextToday(snapshot);
   const { title, detail, isOver } = headline(snapshot);
-  const after = next
-    ? `Berikutnya ${next.name}, ${timeOf(next.minute)}.`
-    : sentences(isOver ? null : `${title}.`, detail);
+  // Below the warning of another bell there is only room for what the list does not say.
+  const hasRoom = ofToday(snapshot).length === 0;
+  const nextOne = next && hasRoom ? `Berikutnya ${next.name}, ${timeOf(next.minute)}.` : "";
+  const after = next ? nextOne : sentences(isOver ? null : `${title}.`, detail);
   return [
-    // Below the warning of another bell, a second icon only takes its place.
-    ofToday(snapshot).length === 0 &&
+    hasRoom &&
       h.div
         .class("mb-2.5 grid justify-items-center text-accent-text")
         .children(Icon(h, "bell", "size-7")),
@@ -259,6 +289,7 @@ const middle = AppDef.fragment((h, model: AppModel, snapshot: Snapshot) => {
   if (snapshot.sounding) return centered.children(soundingNow(h, snapshot), alerts);
   const next = nextToday(snapshot);
   if (next !== null) {
+    const isRetried = isTried(snapshot.today, next.minute);
     // The time holds the middle, so a name on two lines never moves it.
     return h.div
       .class(
@@ -272,8 +303,8 @@ const middle = AppDef.fragment((h, model: AppModel, snapshot: Snapshot) => {
         h.h1.class("mt-0.5 mb-1.5 text-5xl").children(timeOf(next.minute)),
         h.div(
           h.p
-            .class("callout font-semibold text-accent-text")
-            .children(countdown(snapshot.minute, next.minute)),
+            .class("callout font-semibold", isRetried ? "text-alarm" : "text-accent-text")
+            .children(isRetried ? "Belum berbunyi" : countdown(snapshot.minute, next.minute)),
           alerts,
         ),
       );
@@ -295,7 +326,7 @@ const middle = AppDef.fragment((h, model: AppModel, snapshot: Snapshot) => {
   }
   return centered.children(
     h.h1.class("headline").children(title),
-    detail !== null && h.p.class("mt-2.5").children(detail),
+    detail !== null && h.p.class("mt-2.5 whitespace-pre-line").children(detail),
     alerts,
   );
 });
@@ -326,7 +357,11 @@ export const nowPanel = AppDef.fragment((h, model: AppModel, snapshot: Snapshot)
               Icon(h, snapshot.muted ? "soundOn" : "soundOff"),
               snapshot.muted ? "Batalkan senyap" : "Senyapkan hari ini",
             ),
-        volumeSlider(h, model.volume, snapshot),
+        volumeSlider(h, {
+          held: model.volume,
+          saved: snapshot.volume,
+          isSaid: trouble(model) === null,
+        }),
       ),
     ),
 );

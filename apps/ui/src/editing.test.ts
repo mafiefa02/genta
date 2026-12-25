@@ -41,6 +41,21 @@ describe("parseTime", () => {
   });
 });
 
+describe("isNoSuchTime", () => {
+  it.each([
+    ["25.00", true],
+    ["24", true],
+    ["7.60", true],
+    [" 2400 ", true],
+    ["16.45", false],
+    ["7.3", false],
+    ["pagi", false],
+    ["", false],
+  ])("tells a time that no clock shows from other text: %s", (typed, expected) => {
+    assert.strictEqual(Editing.isNoSuchTime(typed), expected);
+  });
+});
+
 describe("start", () => {
   it("picks every day that shares the list", () => {
     assert.deepStrictEqual(Editing.start(LIVE, "tuesday").days, ["monday", "tuesday", "wednesday"]);

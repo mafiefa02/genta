@@ -24,7 +24,7 @@ const Ending = UiSchema.TaggedEnum({
 const EditorMessage = UiSchema.TaggedEnum({
   FocusedField: Field.fields,
   UpdatedField: { ...Field.fields, text: Schema.String },
-  BlurredField: {},
+  BlurredField: Field.fields,
   PressedTime: { id: Schema.Int },
   PressedTab: {},
   PressedEnter: Field.fields,
@@ -113,8 +113,10 @@ const commit = (model: EditorModel): EditorModel => {
   if (typing === null) return model;
   const { id, field, text } = typing;
   const next = (field === "time" ? Editing.setTime : Editing.setName)(editing, id, text);
-  const hasTime = next.rows.some((row) => row.id === model.needsTime && row.time !== null);
-  return { ...model, editing: next, typing: null, needsTime: hasTime ? null : model.needsTime };
+  const isWritten = next.rows.some(
+    (row) => row.id === model.needsTime && (row.time !== null || row.mistyped !== null),
+  );
+  return { ...model, editing: next, typing: null, needsTime: isWritten ? null : model.needsTime };
 };
 
 const commitAndSort = (model: EditorModel): EditorModel => {
@@ -146,9 +148,13 @@ const update = EditorDef.update({
   UpdatedField: ($, typing) =>
     $.evolve({ typing: { id: typing.id, field: typing.field, text: typing.text } }),
   // Sorting here would move a button away between the press and the release of a click on it.
-  BlurredField: ($) => {
+  BlurredField: ($, { id, field }) => {
     const next = commit($.model);
-    return $.set(next).run(...save($.model.editing, next.editing));
+    // Nothing waits for the time of a bell that the user leaves untouched.
+    const isGivenUp =
+      field === "time" && next.editing.rows.some((row) => row.id === id && Editing.isBlank(row));
+    const needsTime = isGivenUp && next.needsTime === id ? null : next.needsTime;
+    return $.set({ ...next, needsTime }).run(...save($.model.editing, next.editing));
   },
   PressedTime: ($, { id }) => $.run(...enterField({ id, field: "time" })),
   PressedTab: ($) => {
@@ -161,8 +167,10 @@ const update = EditorDef.update({
     const row = next.editing.rows[index];
     if (row === undefined) return $.model;
     const saved = $.set(next).run(...save($.model.editing, next.editing));
-    if (row.time === null || row.mistyped !== null)
-      return saved.run(...enterField({ id, field: "time" }));
+    if (row.mistyped !== null) return saved.run(...enterField({ id, field: "time" }));
+    if (row.time === null) {
+      return saved.evolve({ needsTime: id }).run(...enterField({ id, field: "time" }));
+    }
     if (field === "time") return saved.run(...enterField({ id, field: "name" }));
     if (Editing.isBlank(row)) {
       return saved.evolve({ editing: Editing.remove(next.editing, id) }).run(focus(AddButton));
@@ -236,7 +244,7 @@ const bellRow = EditorDef.fragment((h, model: EditorModel, row: Editing.Row, isW
       .value(typing && isTyping(which) ? typing.text : textOf(row, which))
       .on("focus", EditorMessage.FocusedField({ id, field: which }))
       .on("input", ({ value }) => EditorMessage.UpdatedField({ id, field: which, text: value }))
-      .on("blur", EditorMessage.BlurredField())
+      .on("blur", EditorMessage.BlurredField({ id, field: which }))
       .on("keydown", ({ key, composing }) => {
         if (key === "Tab") return EditorMessage.PressedTab();
         return key === "Enter" && !composing
@@ -251,8 +259,10 @@ const bellRow = EditorDef.fragment((h, model: EditorModel, row: Editing.Row, isW
     .children(
       input("time", TimeField)
         .attrs({
-          placeholder: "07.00",
+          placeholder: "Jam",
           inputmode: "decimal",
+          // The bar at the bottom quotes what it cannot read.
+          maxlength: "20",
           "aria-label": `Jam ${name || "bel baru"}`,
           "aria-invalid": isWrong ? "true" : undefined,
           "aria-describedby": isWrong ? "editor-note" : undefined,
@@ -312,23 +322,34 @@ const settle = (model: EditorModel) => {
   const { editing, needsTime } = commit(model);
   const wasMistyped = (id: number) =>
     model.editing.rows.some((row) => row.id === id && row.mistyped !== null);
-  const mistyped = editing.rows
-    .filter((row) => row.mistyped !== null && wasMistyped(row.id))
-    .map(({ id }) => id);
+  const mistyped = editing.rows.filter((row) => row.mistyped !== null && wasMistyped(row.id));
   return { editing, needsTime, mistyped };
 };
 type Settled = ReturnType<typeof settle>;
 
+const askForTime = ({ name }: Editing.Row) =>
+  name === "" ? "Isi jam bel ini." : `Isi jam untuk “${name}”.`;
+
+/** Quotes the text, because the field can be out of sight in a long list. */
+const aboutMistyped = (row: Editing.Row) => {
+  const typed = row.mistyped?.trim() ?? "";
+  if (typed === "") return askForTime(row);
+  return Editing.isNoSuchTime(typed)
+    ? `Jam “${typed}” tidak ada. Tulis dari 00.00 sampai 23.59.`
+    : `Jam “${typed}” tidak terbaca. Tulis seperti 07.30.`;
+};
+
 const footer = EditorDef.fragment((h, model: EditorModel, settled: Settled) => {
   const { editing, needsTime, mistyped } = settled;
   const { live } = h.props;
+  const [wrong] = mistyped;
   const late = editing.rows.find((row) => row.id === needsTime);
   const isFirst = WEEKDAYS.every((day) => live[day].length === 0);
   const isEmpty = isFirst && !Editing.hasBells(editing);
   const isChanged = Editing.isChanged(editing, live);
   const note = () => {
-    if (mistyped.length > 0) return Alert(h).children("Tulis jam seperti 07.30.");
-    if (late !== undefined) return Alert(h).children(`Isi jam untuk “${late.name}”.`);
+    if (wrong !== undefined) return Alert(h).children(aboutMistyped(wrong));
+    if (late !== undefined) return Alert(h).children(askForTime(late));
     if (model.failure !== null) return Alert(h).children(aboutFailure(model.failure));
     if (isEmpty) return null;
     if (editing.days.length === 0) return h.p("Pilih hari untuk bel ini.");
@@ -380,7 +401,7 @@ export const Editor = EditorDef.make({
     const canClear = Editing.hasBells(model.editing);
     const settled = settle(model);
     const isWrong = ({ id }: Editing.Row) =>
-      settled.needsTime === id || settled.mistyped.includes(id);
+      settled.needsTime === id || settled.mistyped.some((row) => row.id === id);
     return h.section
       .ref(Panel)
       .attrs({ "aria-label": "Ubah bel", tabindex: "-1" })

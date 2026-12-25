@@ -99,6 +99,45 @@ layer(Host, { buildPerTest: true })("App", (it) => {
       }),
     );
 
+    it.effect("keeps the bells that were added after their time, and claims nothing of them", () =>
+      Effect.gen(function* () {
+        const play = yield* open(STATES.addedLate());
+        const times = Locator.all(play.root.container, HtmlLocator.role("listitem")).map((node) =>
+          Locator.textOf(node).slice(0, 5),
+        );
+        assert.deepStrictEqual(
+          times,
+          WEEK.tuesday.map(({ time }) => time.replace(":", ".")),
+        );
+        yield* play.expect(row("07.15")).toHaveText("07.15Persiapan");
+        yield* play.expect(row("07.15")).toHaveAttribute("class", /text-muted-foreground/);
+        yield* play.expect(row("10.00")).toHaveText("10.00Lanjut");
+        yield* play.expect(row("12.00")).toHaveText(/Berikutnya$/);
+        yield* play.expect(HtmlLocator.role("img", { name: "Berbunyi" })).toBeAbsent();
+        yield* play.expect(alert).toBeAbsent();
+      }),
+    );
+
+    it.effect("does not deny the bells of today when all were added after their time", () =>
+      Effect.gen(function* () {
+        const play = yield* open(STATES.addedAfterAll());
+        yield* play.expect(heading).toHaveText("Bel hari ini selesai");
+        yield* play.expect(row("16.30")).toHaveText("16.30Selesai");
+        yield* play.expect(Locator.text("Tidak ada bel pada hari Selasa.")).toBeAbsent();
+      }),
+    );
+
+    it.effect("shows a second equal bell that was added after the first one rang", () =>
+      Effect.gen(function* () {
+        const [first, ...rest] = WEEK.tuesday;
+        assert.isDefined(first);
+        const live = { ...WEEK, tuesday: [first, first, ...rest] };
+        const play = yield* open(makeFakeGenta(show({ live, today: happened({}) })));
+        yield* play.expect(row("07.15")).toHaveCount(2);
+        yield* play.expect(HtmlLocator.role("img", { name: "Berbunyi" })).toHaveCount(4);
+      }),
+    );
+
     it.effect("shows every status in words", () =>
       Effect.gen(function* () {
         const play = yield* open(STATES.statuses());
@@ -154,7 +193,7 @@ layer(Host, { buildPerTest: true })("App", (it) => {
 
   describe("a bell that did not ring", () => {
     it.effect.each([
-      { problem: null, words: "Bel 10.00 terlewat. Genta tidak berjalan saat itu." },
+      { problem: null, words: "Bel 10.00 terlewat. Komputer atau Genta tidak siap saat itu." },
       {
         problem: "no-speaker",
         words: "Bel 10.00 terlewat. Pengeras suara tidak ditemukan saat itu.",
@@ -231,6 +270,18 @@ layer(Host, { buildPerTest: true })("App", (it) => {
           .toHaveText(
             "Bel 12.00 belum berbunyi. Pengeras suara tidak ditemukan. Sambungkan pengeras suara. Genta masih mencoba.",
           );
+        yield* play.expect(heading).toHaveText("12.00");
+        yield* play.expect(Locator.text("Belum berbunyi")).toHaveCount(2);
+        yield* play.expect(Locator.text("Sekarang")).toBeAbsent();
+      }),
+    );
+
+    it.effect("leaves the bell after a sounding one to the list", () =>
+      Effect.gen(function* () {
+        const play = yield* open(STATES.statuses());
+        yield* play.expect(heading).toHaveText("Bel sedang berbunyi");
+        yield* play.expect(Locator.text("Makan siang, 12.00")).toExist();
+        yield* play.expect(Locator.text(/^Berikutnya Lanjut/)).toBeAbsent();
       }),
     );
 
@@ -250,15 +301,37 @@ layer(Host, { buildPerTest: true })("App", (it) => {
         yield* play.expect(heading).toHaveText("Pengeras suara tidak ditemukan");
         yield* play
           .expect(alert)
-          .toHaveText(
-            /Bel tidak akan berbunyi sampai pengeras suara disambungkan ke komputer ini.$/,
-          );
+          .toHaveText(/Bel 12.00 tidak akan berbunyi. Sambungkan pengeras suara ke komputer ini.$/);
         yield* play.expect(row("12.00")).toHaveText(/Tidak akan berbunyi$/);
         yield* play.expect(row("13.00")).toHaveText(/Tidak akan berbunyi$/);
         yield* play.expect(row("16.30")).toHaveText(/Tidak akan berbunyi$/);
         yield* play.expect(button("Bunyikan bel")).toBeDisabled();
         play.fake.tell(show({}));
         yield* play.expect(heading).toHaveText("12.00");
+      }),
+    );
+
+    it.effect.each([
+      { when: "after the last bell", state: STATES.speakerDone },
+      {
+        when: "on a muted day",
+        state: () => makeFakeGenta(show({ speaker: "absent", muted: true })),
+      },
+      { when: "without bells", state: STATES.firstSpeaker },
+    ])("says only what to do about the speaker $when", ({ state }) =>
+      Effect.gen(function* () {
+        const play = yield* open(state());
+        yield* play
+          .expect(alert)
+          .toHaveText("Pengeras suara tidak ditemukanSambungkan pengeras suara ke komputer ini.");
+      }),
+    );
+
+    it.effect("does not give up a bell that a new speaker can still ring", () =>
+      Effect.gen(function* () {
+        const play = yield* open(STATES.speakerRetrying());
+        yield* play.expect(alert).toHaveText(/Bel 12.00 belum berbunyi. Sambungkan/);
+        yield* play.expect(row("12.00")).toHaveText(/Belum berbunyi$/);
       }),
     );
 
@@ -287,9 +360,9 @@ layer(Host, { buildPerTest: true })("App", (it) => {
     it.effect("says that bells are silent at volume 0, and what brings them back", () =>
       Effect.gen(function* () {
         const play = yield* open(STATES.silentVolume());
-        const remedy = Locator.text("Naikkan agar bel berbunyi.");
+        const remedy = Locator.text(/^Naikkan volume agar bel berbunyi\./);
         yield* play.expect(heading).toHaveText("Volume 0, bel senyap");
-        yield* play.expect(remedy).toExist();
+        yield* play.expect(remedy).toHaveCount(1);
         yield* play.expect(row("10.00")).toHaveText(/Lanjut$/);
         yield* play.expect(row("12.00")).toHaveText(/Senyap$/);
         yield* play.expect(row("16.30")).toHaveText(/Senyap$/);
@@ -297,7 +370,9 @@ layer(Host, { buildPerTest: true })("App", (it) => {
         yield* play.expect(alert).toBeAbsent();
         yield* play.click(button("Senyapkan hari ini"));
         yield* play.expect(heading).toHaveText("Volume 0, bel senyap");
-        yield* play.expect(Locator.text("Hari ini juga disenyapkan.")).toExist();
+        yield* play
+          .expect(remedy)
+          .toHaveText("Naikkan volume agar bel berbunyi. Hari ini juga disenyapkan.");
         yield* play.click(button("Batalkan senyap"));
         yield* play.change(slider, "40");
         yield* play.expect(heading).toHaveText("12.00");
@@ -310,7 +385,23 @@ layer(Host, { buildPerTest: true })("App", (it) => {
       Effect.gen(function* () {
         const play = yield* open(STATES.firstSilentVolume());
         yield* play.expect(heading).toHaveText("Belum ada bel");
-        yield* play.expect(Locator.text("Naikkan agar bel berbunyi.")).toExist();
+        yield* play.expect(Locator.text("Naikkan volume agar bel berbunyi.")).toHaveCount(1);
+        yield* play.click(button("Tambah bel"));
+        yield* play.expect(Locator.text("Naikkan volume agar bel berbunyi.")).toHaveCount(1);
+      }),
+    );
+
+    it.effect("still says so when something else takes the place of the headline", () =>
+      Effect.gen(function* () {
+        const volume = Volume.make(0);
+        const play = yield* open(makeFakeGenta(show({ volume, speaker: "absent" })));
+        yield* play.expect(heading).toHaveText("Pengeras suara tidak ditemukan");
+        yield* play.expect(Locator.text("Naikkan volume agar bel berbunyi.")).toHaveCount(1);
+        play.fake.tell(show({ volume, sounding: true }));
+        yield* play.expect(heading).toHaveText("Bel sedang berbunyi");
+        yield* play
+          .expect(Locator.text("Volume 0, bel senyap. Naikkan volume agar bel berbunyi."))
+          .toExist();
       }),
     );
 
@@ -455,6 +546,53 @@ layer(Host, { buildPerTest: true })("App", (it) => {
       }),
     );
 
+    it.effect("asks for the time when Enter leaves it empty, until there is one", () =>
+      Effect.gen(function* () {
+        const play = yield* open(STATES.first());
+        yield* play.click(button("Tambah bel"));
+        const time = field("Jam bel baru");
+        yield* play.expect(time).toHaveAttribute("placeholder", "Jam");
+        yield* play.expect(alert).toBeAbsent();
+        yield* play.press("Enter");
+        yield* play.expect(alert).toHaveText("Isi jam bel ini.");
+        yield* play.expect(time).toBeFocused();
+        yield* play.expect(time).toHaveAttribute("aria-invalid", "true");
+        yield* play.expect(time).toHaveAttribute("aria-describedby", "editor-note");
+        // Neither an empty field nor a mistake yet.
+        yield* play.type(time, "07.");
+        yield* play.expect(alert).toBeAbsent();
+        yield* play.type(time, "07.30");
+        yield* play.press("Enter");
+        yield* play.expect(alert).toBeAbsent();
+        yield* play.expect(field("Nama bel 07.30")).toBeFocused();
+      }),
+    );
+
+    it.effect("asks for the time from the name too", () =>
+      Effect.gen(function* () {
+        const play = yield* open(STATES.first());
+        yield* play.click(button("Tambah bel"));
+        yield* play.focus(field("Nama bel"));
+        yield* play.press("Enter");
+        yield* play.expect(alert).toHaveText("Isi jam bel ini.");
+        yield* play.expect(field("Jam bel baru")).toBeFocused();
+      }),
+    );
+
+    it.effect("does not insist on a second bell that the user leaves untouched", () =>
+      Effect.gen(function* () {
+        const play = yield* open(STATES.first());
+        yield* play.click(button("Tambah bel"));
+        yield* play.fill("Jam bel baru", "7");
+        yield* play.fill("Nama bel 07.00", "Masuk");
+        yield* play.click(button("Tambah bel"));
+        yield* play.press("Enter");
+        yield* play.expect(alert).toHaveText("Isi jam bel ini.");
+        yield* play.blur(field("Jam bel baru"));
+        yield* play.expect(Locator.text("Pilih hari untuk bel ini.")).toExist();
+      }),
+    );
+
     it.effect("keeps the split when something is wrong", () =>
       Effect.gen(function* () {
         const play = yield* open(STATES.firstSpeaker());
@@ -520,7 +658,7 @@ layer(Host, { buildPerTest: true })("App", (it) => {
       }),
     );
 
-    it.effect("keeps a time that it cannot read, and says how to write one", () =>
+    it.effect("keeps a time that does not exist, and says which times do", () =>
       Effect.gen(function* () {
         const play = yield* edit();
         const time = field("Jam Selesai");
@@ -528,7 +666,9 @@ layer(Host, { buildPerTest: true })("App", (it) => {
         yield* play.type(time, "25.00");
         yield* play.expect(alert).toBeAbsent();
         yield* play.blur(time);
-        yield* play.expect(alert).toHaveText("Tulis jam seperti 07.30.");
+        yield* play
+          .expect(alert)
+          .toHaveText("Jam “25.00” tidak ada. Tulis dari 00.00 sampai 23.59.");
         yield* play.expect(time).toHaveValue("25.00");
         yield* play.expect(time).toHaveAttribute("aria-invalid", "true");
         yield* play.expect(time).toHaveAttribute("aria-describedby", "editor-note");
@@ -536,7 +676,7 @@ layer(Host, { buildPerTest: true })("App", (it) => {
         yield* play.expect(time).toBeFocused();
         assert.deepStrictEqual(play.sent(), []);
         yield* play.type(time, "16.4");
-        yield* play.expect(alert).toHaveText("Tulis jam seperti 07.30.");
+        yield* play.expect(alert).toHaveText("Jam “16.4” tidak terbaca. Tulis seperti 07.30.");
         yield* play.type(time, "16.45");
         yield* play.expect(alert).toBeAbsent();
         yield* play.blur(time);
@@ -553,7 +693,16 @@ layer(Host, { buildPerTest: true })("App", (it) => {
         yield* play.press("Enter");
         yield* play.expect(field("Jam Selesai")).toBeFocused();
         yield* play.expect(field("Jam Selesai")).toHaveValue("7.5");
-        yield* play.expect(alert).toHaveText("Tulis jam seperti 07.30.");
+        yield* play.expect(alert).toHaveText("Jam “7.5” tidak terbaca. Tulis seperti 07.30.");
+      }),
+    );
+
+    it.effect("asks for the time again when the user empties the field", () =>
+      Effect.gen(function* () {
+        const play = yield* edit();
+        yield* play.fill("Jam Selesai", " ");
+        yield* play.expect(alert).toHaveText("Isi jam untuk “Selesai”.");
+        yield* play.expect(field("Jam Selesai")).toHaveAttribute("aria-invalid", "true");
       }),
     );
 
