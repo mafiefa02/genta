@@ -21,7 +21,7 @@ A person brings in a sound file, makes it the usual sound of all bells, hears it
 
 ## Driving the screen with smoke.ts
 
-Preconditions: an open window, no live bells, and no sounds. `checkSoundScreen` in `smokeSoundScreen.ts` leaves the same behind. The hook brings in a tone of three seconds as **Lagu istirahat**.
+Preconditions: an open window, no live bells, and the shipped bell as the usual sound. `checkSoundScreen` in `smokeSoundScreen.ts` leaves the same behind. The hook brings in a tone of three seconds as **Lagu istirahat**.
 
 - **Hear.** Open the list on the left side. Nothing sounds by itself. **Dengarkan Bel bawaan** plays, and **Hentikan Bel bawaan** in the list silences it. In the list of a bell, play the tone and click **Hentikan suara** on the left side. The meter hears nothing for two seconds, so the click did not ring a bell either.
 - **Give one bell its own sound.** Type two bells for one minute and a third for the next. Click the note of the first bell, and then **Lagu istirahat**.

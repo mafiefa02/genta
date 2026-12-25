@@ -222,7 +222,7 @@ const usualIs =
 /**
  * Chooses sounds on the screen as a person does. Only the file comes in through the test hook,
  * because no script can drive the file window of Windows. Needs an open window, no live bells, and
- * no sounds, and leaves the same.
+ * the shipped bell as the usual sound, and leaves the same.
  */
 export const checkSoundScreen = async (app: App, meter: SpeakerMeter | undefined) => {
   const tone = NodePath.join(userDataDir, FILE);
@@ -315,7 +315,9 @@ export const checkSoundScreen = async (app: App, meter: SpeakerMeter | undefined
   await screen.click("button", "Tambah bel");
   await screen.click("button", USUAL);
   await screen.click("button", `Hapus suara ${NAME}`);
-  await shownSnapshot(app, "the sound is gone", ({ sounds }) => sounds.added.length === 0);
+  await shownSnapshot(app, "the sound is gone", ({ sounds }) =>
+    sounds.added.every(({ sound }) => sound !== FILE),
+  );
   console.log("ok: the screen removes a sound only when nothing uses it");
 
   await checkUndated(app, screen);
