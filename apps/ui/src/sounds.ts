@@ -1,0 +1,52 @@
+import { type BellSound, Schedule, SHIPPED_BELL, soundOf } from "@genta/desktop/bells/schedule";
+import { Reply } from "@genta/desktop/screen/bridge";
+import type { Snapshot } from "@genta/desktop/screen/contract";
+
+export const { sound: Sound } = Schedule.fields;
+export type Sound = typeof Sound.Type;
+export const { sound: SoundFile } = Reply.cases.Added.fields;
+export type SoundFile = typeof SoundFile.Type;
+
+type Sounds = Snapshot["sounds"];
+
+const withoutType = (file: SoundFile) => file.replace(/\.[^.]*$/, "");
+
+export const nameOf = (sound: Sound) => (sound === null ? "Bel bawaan" : withoutType(sound));
+
+/** The name inside a sentence. */
+export const quote = (sound: Sound) => (sound === null ? "bel bawaan" : `“${withoutType(sound)}”`);
+
+/** Whether the bell that ships with Genta has to stand in for it. */
+export const isLost = (sound: Sound, { added }: Sounds) =>
+  sound !== null && !added.some((each) => each.sound === sound && !each.isMissing);
+
+/** The sound of a live bell, when it is not the usual one. */
+export const otherSoundOf = (sound: BellSound, { usual }: Sounds) => {
+  const played = soundOf(sound, usual.live);
+  return played === usual.live ? undefined : played;
+};
+
+/** The usual sound that the user chose, in the form that a bell has. */
+export const chosenUsual = ({ usual }: Sounds): BellSound => usual.draft ?? SHIPPED_BELL;
+
+export const isUsualWaiting = ({ usual }: Sounds) => usual.draft !== usual.live;
+
+export const aboutWaiting = ({ usual }: Sounds) => `Suara ${quote(usual.draft)} belum berlaku.`;
+
+/** The missing sounds that a live bell should play, and what happens to those bells. */
+export const aboutLost = ({ live, sounds }: Pick<Snapshot, "live" | "sounds">) =>
+  sounds.added
+    .filter(({ isMissing, bells }) => isMissing && bells.live > 0)
+    .map(({ sound, bells }) => {
+      const names = new Set(
+        Object.values(live)
+          .flat()
+          .filter((bell) => soundOf(bell.sound, sounds.usual.live) === sound)
+          .map(({ name }) => name),
+      );
+      const who = names.size > 2 ? `${bells.live} bel` : [...names].join(" dan ");
+      return {
+        title: `${quote(sound)} hilang`,
+        detail: `${who} memakai bel bawaan sampai berkasnya ditambahkan lagi.`,
+      };
+    });

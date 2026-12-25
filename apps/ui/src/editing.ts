@@ -7,7 +7,7 @@ import * as Schema from "effect/Schema";
 
 import { WEEKDAYS } from "./words.ts";
 
-const Row = Schema.Struct({
+export const Row = Schema.Struct({
   id: Schema.Int,
   time: Schema.NullOr(LocalTime),
   name: Schema.String,
@@ -40,6 +40,7 @@ export type Editing = typeof Editing.Type;
 
 const sameBells = Schema.toEquivalence(Bells);
 export const sameWeek = Schema.toEquivalence(Week);
+export const sameRows = Schema.toEquivalence(Schema.Array(Row));
 
 const NAMELESS = "Bel";
 
@@ -58,7 +59,8 @@ export const isNoSuchTime = (typed: string) =>
   HOUR_AND_MINUTE.test(typed.trim()) && parseTime(typed) === undefined;
 
 /** An untouched new row. It is not a bell yet. */
-export const isBlank = (row: Row) => row.suggested && row.name === "" && row.mistyped === null;
+export const isBlank = ({ suggested, name, mistyped, sound }: Row) =>
+  suggested && name === "" && mistyped === null && sound === null;
 
 const byTime = Order.mapInput(Order.String, (row: Row) => row.time ?? "24:00");
 const inOrder = (rows: ReadonlyArray<Row>) => Arr.sort(rows, byTime);
@@ -102,6 +104,20 @@ export const resume = (live: Week, draft: Week): Editing => {
   const isOneList = days.every((day) => sameBells(live[day], live[first]));
   return edit(draft[first], { base, origin: isOneList && !isCopy ? live[first] : null, days });
 };
+
+/** The rows of a list without a day. The week has no place for them, so the page keeps them itself. */
+export const undatedRows = ({ days, rows }: Editing) =>
+  days.length > 0 ? [] : rows.filter((row) => !isBlank(row));
+
+/** Goes on with a list that has no day yet. The other changes of the draft stay in it. */
+export const resumeUndated = (draft: Week, rows: ReadonlyArray<Row>): Editing => ({
+  base: draft,
+  origin: null,
+  days: [],
+  rows,
+  cleared: null,
+  nextId: Math.max(...rows.map(({ id }) => id)) + 1,
+});
 
 /** The whole week with the list on its days, which is what Genta saves. */
 export const weekOf = ({ base, days, rows }: Editing): Week => {
@@ -157,6 +173,9 @@ export const setName = (editing: Editing, id: number, typed: string) => {
   // Nobody can tell two nameless bells apart, so a bell that had a name never loses it.
   return change(editing, id, { name: name === "" && row?.name !== "" ? NAMELESS : name });
 };
+
+export const setSound = (editing: Editing, id: number, sound: Row["sound"]) =>
+  change(editing, id, { sound });
 
 const minutesOf = (time: LocalTime) => Number(time.slice(0, 2)) * 60 + Number(time.slice(3));
 

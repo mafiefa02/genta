@@ -1,4 +1,5 @@
 import { dateOf as localDateOf, showTime, type Weekday } from "@genta/desktop/bells/localTime";
+import type { Bell } from "@genta/desktop/bells/schedule";
 import type { Snapshot } from "@genta/desktop/screen/contract";
 import * as Arr from "effect/Array";
 import * as Order from "effect/Order";
@@ -9,6 +10,14 @@ import { AppDef, AppMessage, type AppModel } from "./definition.ts";
 import { changedDays } from "./editing.ts";
 import { isEmpty } from "./now.ts";
 import { Alert, Button, Footer, Icon } from "./parts.ts";
+import {
+  aboutWaiting,
+  isLost,
+  isUsualWaiting,
+  nameOf,
+  otherSoundOf,
+  type Sound,
+} from "./sounds.ts";
 import { DAY, daysOf, weekday, WEEKDAYS } from "./words.ts";
 
 type BellOfToday = Snapshot["today"][number];
@@ -52,7 +61,7 @@ const statusOf = (
   { muted, volume, speaker, health }: Snapshot,
 ): Status => {
   if (status === "rang" && problem !== null) {
-    return { ...HAPPENED.rang, words: "Memakai suara bawaan" };
+    return { ...HAPPENED.rang, words: "Memakai bel bawaan" };
   }
   if (status !== "coming") return HAPPENED[status];
   if (problem !== null) return { tone: "atRisk", words: "Belum berbunyi" };
@@ -63,8 +72,25 @@ const statusOf = (
   return isNext ? { tone: "now", words: "Berikutnya" } : { tone: "plain", words: null };
 };
 
+/** The sound of a bell that differs from the others. */
+type Other = { readonly sound: Sound; readonly isLost: boolean };
+
+const otherSound = AppDef.fragment((h, other: Other) => {
+  const name = `${nameOf(other.sound)}${other.isLost ? " hilang" : ""}`;
+  return h.span
+    .attr("title", name)
+    .class(
+      "inline-flex max-w-full items-center gap-1.25 align-top",
+      other.isLost ? "font-medium text-warning" : "font-normal text-muted-foreground",
+    )
+    .children(
+      Icon(h, other.isLost ? "warning" : "note", "size-3.5"),
+      h.span.class("truncate").children(name),
+    );
+});
+
 const row = AppDef.fragment(
-  (h, bell: Pick<BellOfToday, "time" | "name">, status: Status | null) => {
+  (h, bell: Pick<BellOfToday, "time" | "name">, status: Status | null, other: Other | null) => {
     const tone = TONE[status?.tone ?? "plain"];
     return h.li
       .class(
@@ -73,7 +99,11 @@ const row = AppDef.fragment(
       )
       .children(
         h.span.class(tone.row === "" ? "font-medium" : null).children(showTime(bell.time)),
-        h.span.class("pr-3 wrap-anywhere").children(bell.name),
+        h.span
+          .class("pr-3 wrap-anywhere")
+          .children(
+            other ? [h.span.class("mr-3").children(bell.name), otherSound(h, other)] : bell.name,
+          ),
         h.span
           .class("flex items-center gap-1.5", tone.words)
           .children(
@@ -89,18 +119,50 @@ const row = AppDef.fragment(
   },
 );
 
+const otherOf = ({ sound }: Bell, { sounds }: Snapshot): Other | null => {
+  const other = otherSoundOf(sound, sounds);
+  return other === undefined ? null : { sound: other, isLost: isLost(other, sounds) };
+};
+
+const otherOfToday = (
+  { otherSound: sound, status }: BellOfToday,
+  { sounds }: Snapshot,
+): Other | null =>
+  // The file may still have been there when an earlier bell rang.
+  sound === undefined ? null : { sound, isLost: status === "coming" && isLost(sound, sounds) };
+
 const UNTOUCHED: Status = { tone: "past", words: null };
 
-/** The bells that `today` leaves out, because the user added them after their minute. */
-const neverDue = ({ live, minute, today }: Snapshot) => {
-  const known = [...today];
-  return live[weekday(minute)].filter((bell) => {
-    const index = known.findIndex(({ time, name }) => time === bell.time && name === bell.name);
-    if (index === -1) return true;
-    // Two bells of a minute can be equal, so one that has its bell leaves the list.
-    known.splice(index, 1);
-    return false;
+type SameBell = (one: Pick<BellOfToday, "time" | "name">, other: typeof one) => boolean;
+
+const sameMinute: SameBell = (one, other) => one.time === other.time;
+
+/** The bells without a partner in `others`. Bells can be equal, so each partner serves only one. */
+const without = <B extends Pick<BellOfToday, "time" | "name">>(
+  bells: ReadonlyArray<B>,
+  others: ReadonlyArray<BellOfToday>,
+  isSame: SameBell,
+) => {
+  const known = [...others];
+  const rest = bells.filter((bell) => {
+    const index = known.findIndex((each) => isSame(bell, each));
+    if (index !== -1) known.splice(index, 1);
+    return index === -1;
   });
+  return { rest, known };
+};
+
+/**
+ * The bells that `today` leaves out, because the user added them after their minute. A bell that was
+ * renamed after it rang is no such bell: its minute already shows what rang, under its old name.
+ */
+const neverDue = ({ live, minute, today }: Snapshot) => {
+  const { rest, known } = without(
+    live[weekday(minute)],
+    today,
+    (one, other) => sameMinute(one, other) && one.name === other.name,
+  );
+  return without(rest, known, sameMinute).rest;
 };
 
 const todayRows = AppDef.fragment((h, snapshot: Snapshot) => {
@@ -112,27 +174,55 @@ const todayRows = AppDef.fragment((h, snapshot: Snapshot) => {
       isToday && status === "coming" && next.minute.endsWith(time) && next.name === name,
   );
   const rows = [
-    ...today.map((bell) => ({ bell, status: statusOf(bell, bell === nextBell, snapshot) })),
-    ...neverDue(snapshot).map((bell) => ({ bell, status: UNTOUCHED })),
+    ...today.map((bell) => ({
+      bell,
+      status: statusOf(bell, bell === nextBell, snapshot),
+      other: otherOfToday(bell, snapshot),
+    })),
+    ...neverDue(snapshot).map((bell) => ({
+      bell,
+      status: UNTOUCHED,
+      other: otherOf(bell, snapshot),
+    })),
   ];
-  return Arr.sortWith(rows, ({ bell }) => bell.time, Order.String).map(({ bell, status }) =>
-    row(h, bell, status),
+  return Arr.sortWith(rows, ({ bell }) => bell.time, Order.String).map(({ bell, status, other }) =>
+    row(h, bell, status, other),
   );
 });
 
-const draftBar = AppDef.fragment((h, days: ReadonlyArray<Weekday>, failure: AppModel["failure"]) =>
-  Footer(h, {
+type Waiting = {
+  /** The weekdays whose bells differ from the live ones. */
+  readonly days: ReadonlyArray<Weekday>;
+  readonly hasSound: boolean;
+};
+
+const aboutDraft = ({ days, hasSound }: Waiting, sounds: Snapshot["sounds"]) =>
+  days.length === 0
+    ? aboutWaiting(sounds)
+    : `Perubahan untuk ${daysOf(days)}${hasSound ? " dan suara" : ""} belum berlaku.`;
+
+const draftBar = AppDef.fragment((h, waiting: Waiting, model: AppModel, { sounds }: Snapshot) => {
+  const { failure, undated } = model;
+  const hasBells = waiting.days.length > 0 || undated.length > 0;
+  const note =
+    undated.length > 0 ? `${undated.length} bel belum punya hari.` : aboutDraft(waiting, sounds);
+  return Footer(h, {
     note:
       failure?.about === "schedule"
         ? Alert(h).children(aboutFailure(failure))
-        : h.p(`Perubahan untuk ${daysOf(days)} belum berlaku.`),
+        : h.p.class("line-clamp-3 wrap-anywhere").children(note),
     buttons: [
       Button(h, "quiet").on("click", AppMessage.ClickedDropDraft()).children("Buang"),
-      Button(h).on("click", AppMessage.ClickedApplyDraft()).children("Berlakukan"),
-      Button(h, "primary").on("click", AppMessage.ClickedResume()).children("Lanjutkan"),
+      undated.length === 0 &&
+        Button(h, hasBells ? "plain" : "primary")
+          .on("click", AppMessage.ClickedApplyDraft())
+          .children("Berlakukan"),
+      // Without waiting bells, there is nothing to go on with.
+      hasBells &&
+        Button(h, "primary").on("click", AppMessage.ClickedResume()).children("Lanjutkan"),
     ],
-  }),
-);
+  });
+});
 
 export const START = "Tambahkan bel, lalu pilih harinya.";
 
@@ -148,22 +238,27 @@ const sentence = "callout font-semibold text-balance";
 /** The right side: the bells of one weekday, and what happened to those of today. */
 export const dayPanel = AppDef.fragment((h, model: AppModel, snapshot: Snapshot) => {
   const { live, draft, minute } = snapshot;
-  const waiting = changedDays(live, draft);
+  const waiting = { days: changedDays(live, draft), hasSound: isUsualWaiting(snapshot.sounds) };
   const section = h.section
     .ref(DayPanel)
     .attrs({ "aria-label": "Jadwal", tabindex: "-1" })
     .class("flex min-w-0 flex-1 flex-col outline-none");
-  if (isEmpty(live) && waiting.length === 0) {
+  const canEdit = waiting.days.length === 0 && model.undated.length === 0;
+  const bar = (!canEdit || waiting.hasSound) && draftBar(h, waiting, model, snapshot);
+  if (isEmpty(live) && canEdit) {
     return section.children(
       h.div
         .class(placeholder)
         .children(h.p.class(sentence).children(START), startButton(h, snapshot)),
+      bar,
     );
   }
   const now = weekday(minute);
   const day = shownDay(snapshot, model.picked);
-  const rows = day === now ? todayRows(h, snapshot) : live[day].map((bell) => row(h, bell, null));
-  const canEdit = waiting.length === 0;
+  const rows =
+    day === now
+      ? todayRows(h, snapshot)
+      : live[day].map((bell) => row(h, bell, null, otherOf(bell, snapshot)));
   return section.children(
     h.div.class("mt-1 flex h-13 shrink-0 items-center pr-5 pl-7").children(
       h.div
@@ -208,6 +303,6 @@ export const dayPanel = AppDef.fragment((h, model: AppModel, snapshot: Snapshot)
                 .on("click", AppMessage.ClickedAdd({ day }))
                 .children(Icon(h, "plus"), "Tambah bel"),
           ),
-    !canEdit && draftBar(h, waiting, model.failure),
+    bar,
   );
 });

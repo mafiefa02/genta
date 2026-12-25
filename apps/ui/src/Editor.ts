@@ -1,5 +1,6 @@
 import { showTime, Weekday } from "@genta/desktop/bells/localTime";
-import { Week } from "@genta/desktop/bells/schedule";
+import { BellSound, Week } from "@genta/desktop/bells/schedule";
+import { Snapshot } from "@genta/desktop/screen/contract";
 import * as Schema from "effect/Schema";
 import * as Command from "effect/ui/Command";
 import * as UiSchema from "effect/ui/UiSchema";
@@ -11,6 +12,8 @@ import { Ask, Failure } from "./ask.ts";
 import { aboutFailure } from "./complaints.ts";
 import * as Editing from "./editing.ts";
 import { Alert, Button, Footer, Icon } from "./parts.ts";
+import { SoundMenu } from "./SoundMenu.ts";
+import { aboutWaiting, isUsualWaiting } from "./sounds.ts";
 import { DAY, daysOf, WEEKDAYS } from "./words.ts";
 
 const Field = Schema.Struct({ id: Schema.Int, field: Schema.Literals(["time", "name"]) });
@@ -30,6 +33,7 @@ const EditorMessage = UiSchema.TaggedEnum({
   PressedEnter: Field.fields,
   ClickedAnywhere: {},
   ToggledDay: { day: Weekday },
+  TookSound: { id: Schema.Int, sound: BellSound },
   ClickedAdd: {},
   ClickedRemove: { id: Schema.Int },
   ClickedClear: {},
@@ -37,7 +41,7 @@ const EditorMessage = UiSchema.TaggedEnum({
   ClickedCancel: {},
   ClickedApply: {},
   CompletedAsk: { failure: Schema.NullOr(Failure), ending: Schema.NullOr(Ending) },
-  ChangedWeeks: {},
+  ChangedSnapshot: {},
 });
 type EditorMessage = typeof EditorMessage.Type;
 
@@ -58,9 +62,10 @@ type EditorModel = typeof EditorModel.Type;
 const EditorDef = Html.component({
   name: "Editor",
   props: Schema.Struct({
-    live: Week,
-    draft: Week,
-    /** `null` goes on with the saved draft. */
+    snapshot: Snapshot,
+    /** The list without a day that the user left behind. */
+    undated: Schema.Array(Editing.Row),
+    /** `null` goes on with that list, or with the saved draft. */
     initialDay: Schema.NullOr(Weekday),
     initialAdd: Schema.Boolean,
   }),
@@ -93,12 +98,21 @@ const ask = (requests: Requests, ending: typeof Ending.Type | null) =>
     Command.map((failure) => EditorMessage.CompletedAsk({ failure, ending })),
   );
 
-/** Saves a finished change. Without a day there is no place for the bells in the week. */
+const FORGET_UNDATED = { _tag: "KeepUndated", rows: [] } as const;
+
+/** Saves a finished change. A list without a day has no place in the week, so the page keeps it. */
 const save = (before: Editing.Editing, after: Editing.Editing) => {
   const week = Editing.weekOf(after);
-  return after.days.length === 0 || Editing.sameWeek(Editing.weekOf(before), week)
-    ? []
-    : [ask([{ _tag: "SaveDraft", week }], null)];
+  const rows = Editing.undatedRows(after);
+  const requests: Requests = [
+    ...(Editing.sameWeek(Editing.weekOf(before), week)
+      ? []
+      : [{ _tag: "SaveDraft", week } as const]),
+    ...(Editing.sameRows(Editing.undatedRows(before), rows)
+      ? []
+      : [{ _tag: "KeepUndated", rows } as const]),
+  ];
+  return requests.length === 0 ? [] : [ask(requests, null)];
 };
 
 const timeOf = ({ time }: Editing.Row) => (time === null ? "" : showTime(time));
@@ -131,9 +145,9 @@ const add = EditorDef.update(($) => {
 
 // The answer can come before the update that shows the change, and the old bells would flash.
 const closeOnceShown = EditorDef.update(($) => {
-  const { live, draft } = $.props;
+  const { live, draft, sounds } = $.props.snapshot;
   const { ending } = $.model;
-  if (ending === null || !Editing.sameWeek(live, draft)) return $.model;
+  if (ending === null || !Editing.sameWeek(live, draft) || isUsualWaiting(sounds)) return $.model;
   if (ending._tag === "Dropped") return $.emit(EditorEvents.Dropped());
   return Editing.sameWeek(live, ending.week)
     ? $.emit(EditorEvents.Applied({ days: ending.days }))
@@ -189,6 +203,10 @@ const update = EditorDef.update({
     const editing = Editing.toggleDay($.model.editing, day);
     return $.evolve({ editing }).run(...save($.model.editing, editing));
   },
+  TookSound: ($, { id, sound }) => {
+    const editing = Editing.setSound($.model.editing, id, sound);
+    return $.evolve({ editing }).run(...save($.model.editing, editing));
+  },
   ClickedAdd: add,
   ClickedRemove: ($, { id }) => {
     const { rows } = $.model.editing;
@@ -209,7 +227,9 @@ const update = EditorDef.update({
     return $.evolve({ editing }).run(...save($.model.editing, editing));
   },
   ClickedCancel: ($) =>
-    $.evolve({ failure: null }).run(ask([{ _tag: "DiscardDraft" }], Ending.Dropped())),
+    $.evolve({ failure: null }).run(
+      ask([{ _tag: "DiscardDraft" }, FORGET_UNDATED], Ending.Dropped()),
+    ),
   ClickedApply: ($) => {
     const row = Editing.withoutTime($.model.editing);
     if (row !== undefined) {
@@ -226,7 +246,7 @@ const update = EditorDef.update({
       (step) => step.evolve({ failure, ending: failure === null ? ending : null }),
       closeOnceShown,
     ),
-  ChangedWeeks: closeOnceShown,
+  ChangedSnapshot: closeOnceShown,
 });
 
 const field =
@@ -272,9 +292,19 @@ const bellRow = EditorDef.fragment((h, model: EditorModel, row: Editing.Row, isW
         .on("mousedown", () => (isTyping("time") ? undefined : EditorMessage.PressedTime({ id })), {
           preventDefault: true,
         }),
-      input("name", NameField)
-        .attrs({ placeholder: "Nama bel", "aria-label": `Nama bel ${timeOf(row)}`.trim() })
-        .class(field, "px-2", quietBorder),
+      h.div.class("relative grid").children(
+        input("name", NameField)
+          .attrs({ placeholder: "Nama bel", "aria-label": `Nama bel ${timeOf(row)}`.trim() })
+          .class(field, "pl-2", row.sound === null ? "pr-8" : "pr-48", quietBorder),
+        SoundMenu(h, {
+          key: String(id),
+          props: {
+            snapshot: h.props.snapshot,
+            bell: { label: `${name || "bel baru"} ${timeOf(row)}`.trim(), sound: row.sound },
+          },
+          onEmit: { Took: ({ sound }) => EditorMessage.TookSound({ id, sound }) },
+        }),
+      ),
       h.button
         .ref(RemoveButton.at(id))
         .attrs({
@@ -341,19 +371,24 @@ const aboutMistyped = (row: Editing.Row) => {
 
 const footer = EditorDef.fragment((h, model: EditorModel, settled: Settled) => {
   const { editing, needsTime, mistyped } = settled;
-  const { live } = h.props;
+  const { live, sounds } = h.props.snapshot;
   const [wrong] = mistyped;
   const late = editing.rows.find((row) => row.id === needsTime);
   const isFirst = WEEKDAYS.every((day) => live[day].length === 0);
   const isEmpty = isFirst && !Editing.hasBells(editing);
-  const isChanged = Editing.isChanged(editing, live);
+  const hasNewBells = Editing.isChanged(editing, live);
+  const hasNewSound = isUsualWaiting(sounds);
   const note = () => {
     if (wrong !== undefined) return Alert(h).children(aboutMistyped(wrong));
     if (late !== undefined) return Alert(h).children(askForTime(late));
     if (model.failure !== null) return Alert(h).children(aboutFailure(model.failure));
     if (isEmpty) return null;
     if (editing.days.length === 0) return h.p("Pilih hari untuk bel ini.");
-    if (!isChanged) return h.p.class("text-muted-foreground").children("Belum ada perubahan.");
+    if (!hasNewBells) {
+      return hasNewSound
+        ? h.p(aboutWaiting(sounds))
+        : h.p.class("text-muted-foreground").children("Belum ada perubahan.");
+    }
     const lost = Editing.losses(editing, live);
     if (lost.days.length > 0) {
       const days = daysOf(lost.days);
@@ -363,14 +398,16 @@ const footer = EditorDef.fragment((h, model: EditorModel, settled: Settled) => {
           : `Bel ${days} akan diganti dengan daftar ini.`,
       );
     }
-    return h.p(isFirst ? "Belum berlaku." : "Belum berlaku. Jadwal lama masih dipakai.");
+    if (isFirst) return h.p("Belum berlaku.");
+    const old = hasNewSound ? "Jadwal dan suara" : "Jadwal";
+    return h.p(`Belum berlaku. ${old} lama masih dipakai.`);
   };
   return Footer(h, {
     note: h.div.id("editor-note").children(note()),
     buttons: [
       Button(h, "quiet").on("click", EditorMessage.ClickedCancel()).children("Batal"),
       Button(h, "primary")
-        .disabled(isEmpty || editing.days.length === 0 || !isChanged)
+        .disabled(isEmpty || editing.days.length === 0 || !(hasNewBells || hasNewSound))
         .on("click", EditorMessage.ClickedApply())
         .children("Berlakukan"),
     ],
@@ -379,9 +416,11 @@ const footer = EditorDef.fragment((h, model: EditorModel, settled: Settled) => {
 
 export const Editor = EditorDef.make({
   init: ($) => {
-    const { live, draft, initialDay, initialAdd } = $.props;
-    const editing =
-      initialDay === null ? Editing.resume(live, draft) : Editing.start(live, initialDay);
+    const { undated, initialDay, initialAdd } = $.props;
+    const { live, draft } = $.props.snapshot;
+    const resume = () =>
+      undated.length > 0 ? Editing.resumeUndated(draft, undated) : Editing.resume(live, draft);
+    const editing = initialDay === null ? resume() : Editing.start(live, initialDay);
     const model = { editing, typing: null, needsTime: null, ending: null, failure: null };
     if (!initialAdd) return $.set(model).run(focus(Panel));
     const added = Editing.add(editing);
@@ -390,7 +429,7 @@ export const Editor = EditorDef.make({
     );
   },
   update,
-  onPropsChange: () => EditorMessage.ChangedWeeks(),
+  onPropsChange: () => EditorMessage.ChangedSnapshot(),
   subscriptions: ({ model }) => [
     model.typing === null &&
       !Editing.isSorted(model.editing) &&

@@ -70,7 +70,7 @@ export const checkFirstRun = async (app: App) => {
   screen.close();
 };
 
-const shownSnapshot = (app: App, what: string, holds: (snapshot: Snapshot) => boolean) =>
+export const shownSnapshot = (app: App, what: string, holds: (snapshot: Snapshot) => boolean) =>
   waitFor(`the window to hear that ${what}`, async () => {
     const update = await lastUpdate(app);
     return update?._tag === "Snapshot" && holds(update.snapshot) ? update.snapshot : undefined;
@@ -79,7 +79,7 @@ const shownSnapshot = (app: App, what: string, holds: (snapshot: Snapshot) => bo
 type NamedBell = { readonly minute: LocalMinute; readonly name: string };
 type DueBell = NamedBell & { readonly start: number };
 
-const shownTime = (minute: LocalMinute) => timeOf(minute).replace(":", ".");
+export const shownTime = (minute: LocalMinute) => timeOf(minute).replace(":", ".");
 
 const Row = Schema.Struct({
   html: Schema.String,
@@ -179,12 +179,12 @@ const nextBells = async (app: App) => {
   return nextBells(app);
 };
 
-const dayName = (minute: LocalMinute) =>
+export const dayName = (minute: LocalMinute) =>
   new Intl.DateTimeFormat("id-ID", { weekday: "long", timeZone: "UTC" }).format(
     new Date(`${dateOf(minute)}T00:00:00Z`),
   );
 
-const typeIntoBell = async (screen: ScreenPage, { minute, name }: NamedBell) => {
+export const typeIntoBell = async (screen: ScreenPage, { minute, name }: NamedBell) => {
   await screen.type(/^Jam/, shownTime(minute));
   await screen.pressEnter();
   await screen.type(/^Nama bel/, name);

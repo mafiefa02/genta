@@ -4,6 +4,7 @@ import {
   showTime,
   timeOf as localTimeOf,
 } from "@genta/desktop/bells/localTime";
+import { soundOf } from "@genta/desktop/bells/schedule";
 import type { Snapshot } from "@genta/desktop/screen/contract";
 import {
   aboutBells,
@@ -11,13 +12,17 @@ import {
   aboutRetry,
   aboutSpeaker,
   type Complaint,
+  MUTED_TODAY,
   NO_SPEAKER_NOW,
   UNREADABLE,
+  VOLUME_ZERO,
 } from "@genta/desktop/screen/problems";
 
 import { aboutFailure } from "./complaints.ts";
 import { AppDef, AppMessage, type AppModel, Volume } from "./definition.ts";
 import { Alert, Button, Icon } from "./parts.ts";
+import { SoundMenu } from "./SoundMenu.ts";
+import { aboutLost, isUsualWaiting, nameOf, quote } from "./sounds.ts";
 import { countdown, dateOf, dayAndTime, timeOf, weekday, WEEKDAYS } from "./words.ts";
 
 const sentences = (...parts: ReadonlyArray<string | null>) =>
@@ -80,7 +85,7 @@ const headline = (snapshot: Snapshot) => {
   const isMuted = muted && canStillRing(snapshot);
   if (volume === 0) {
     return {
-      title: "Volume 0, bel senyap",
+      title: VOLUME_ZERO,
       // The line break shows below the headline, and is a space everywhere else.
       detail: isMuted ? `${RAISE}\nHari ini juga disenyapkan.` : RAISE,
       isOver: false,
@@ -88,7 +93,7 @@ const headline = (snapshot: Snapshot) => {
   }
   if (isMuted) {
     return {
-      title: "Disenyapkan hari ini",
+      title: MUTED_TODAY,
       detail: later && `Berbunyi lagi ${later}.`,
       isOver: false,
     };
@@ -128,15 +133,55 @@ export const clock = AppDef.fragment((h, minute: Snapshot["minute"]) =>
     .children(h.span(dateOf(minute)), h.span(timeOf(minute))),
 );
 
-export const ringButton = AppDef.fragment((h, { sounding, speaker, volume }: Snapshot) =>
-  sounding
+export const ringButton = AppDef.fragment((h, { sounding, speaker, volume, sounds }: Snapshot) =>
+  // A bell can come due just before the click, and this one must not cut it. The key gives it an
+  // element of its own: the sound can end during the click, which must not ring the bell then.
+  sounds.heard !== null
     ? Button(h, "primary")
-        .on("click", AppMessage.ClickedStop())
-        .children(Icon(h, "stop"), "Hentikan bel")
-    : Button(h)
-        .disabled(speaker === "absent" || volume === 0)
-        .on("click", AppMessage.ClickedRing())
-        .children(Icon(h, "bell"), "Bunyikan bel"),
+        .key("stop-hearing")
+        .on("click", AppMessage.ClickedStopHearing())
+        .children(Icon(h, "stop"), "Hentikan suara")
+    : sounding
+      ? Button(h, "primary")
+          .on("click", AppMessage.ClickedStop())
+          .children(Icon(h, "stop"), "Hentikan bel")
+      : Button(h)
+          .disabled(speaker === "absent" || volume === 0)
+          .on("click", AppMessage.ClickedRing())
+          .children(Icon(h, "bell"), "Bunyikan bel"),
+);
+
+/** The sound of every bell that has no other one. A new one waits, so it must not look live. */
+const usualSound = AppDef.fragment((h, snapshot: Snapshot) => {
+  const { sounds } = snapshot;
+  return h.div.children(
+    isUsualWaiting(sounds) &&
+      h.p
+        .id("usual-note")
+        .class("mt-1 mb-1 line-clamp-3 text-sm text-pretty wrap-anywhere text-muted-foreground")
+        .children(`Belum berlaku. Bel masih memakai ${quote(sounds.usual.live)}.`),
+    h.div.class("flex h-8 items-center gap-2.5 text-muted-foreground").children(
+      h.span.attr("aria-hidden", "true").children("Suara"),
+      SoundMenu(h, {
+        key: "usual",
+        props: { snapshot, bell: null },
+        onEmit: {
+          Took: ({ sound }) => AppMessage.TookUsual({ sound: soundOf(sound, null) }),
+        },
+      }),
+    ),
+  );
+});
+
+/** The bells still ring, so this is calmer than an alert. */
+const lostSounds = AppDef.fragment((h, snapshot: Snapshot) =>
+  aboutLost(snapshot).map(({ title, detail }) =>
+    h.p
+      .key(title)
+      .attr("role", "status")
+      .class("mt-5 text-pretty wrap-anywhere")
+      .children(h.span.class("block font-semibold text-warning").children(title), " ", detail),
+  ),
 );
 
 const readVolume = (value: string) => Volume.make(Number(value));
@@ -212,6 +257,7 @@ const complaint = AppDef.fragment((h, { title, detail }: Complaint) =>
 const band = "-mx-5 grid justify-items-center gap-3 bg-alarm-surface px-5 text-center";
 
 const soundingNow = AppDef.fragment((h, snapshot: Snapshot) => {
+  const { heard } = snapshot.sounds;
   const bell = snapshot.today.find(({ status }) => status === "ringing");
   const next = nextToday(snapshot);
   const { title, detail, isOver } = headline(snapshot);
@@ -223,8 +269,10 @@ const soundingNow = AppDef.fragment((h, snapshot: Snapshot) => {
     hasRoom &&
       h.div
         .class("mb-2.5 grid justify-items-center text-accent-text")
-        .children(Icon(h, "bell", "size-7")),
-    h.h1.class("headline").children("Bel sedang berbunyi"),
+        .children(Icon(h, heard === null ? "bell" : "soundOn", "size-7")),
+    h.h1
+      .class("line-clamp-5 headline wrap-anywhere")
+      .children(heard === null ? "Bel sedang berbunyi" : `${nameOf(heard.sound)} sedang diputar`),
     bell !== undefined &&
       h.p
         .class("mt-2 line-clamp-4 text-lg font-medium text-balance wrap-anywhere")
@@ -255,6 +303,7 @@ const middle = AppDef.fragment((h, model: AppModel, snapshot: Snapshot) => {
   const alerts = others(snapshot, model.failure).map((text) =>
     Alert(h).key(text).class("mt-5").children(text),
   );
+  const lost = lostSounds(h, snapshot);
   const centered = h.div.class("flex flex-1 flex-col justify-center py-3 text-center");
   if (trouble(model)) {
     return centered.children(
@@ -273,7 +322,7 @@ const middle = AppDef.fragment((h, model: AppModel, snapshot: Snapshot) => {
     return h.div
       .class(
         "grid flex-1 text-center",
-        alerts.length === 0 ? "grid-rows-[1fr_auto_1fr] pb-2" : "content-center",
+        alerts.length + lost.length === 0 ? "grid-rows-[1fr_auto_1fr] pb-2" : "content-center",
       )
       .children(
         h.p
@@ -285,6 +334,7 @@ const middle = AppDef.fragment((h, model: AppModel, snapshot: Snapshot) => {
             .class("callout font-semibold", isRetried ? "text-alarm" : "text-accent-text")
             .children(isRetried ? "Belum berbunyi" : countdown(snapshot.minute, next.minute)),
           alerts,
+          lost,
         ),
       );
   }
@@ -301,12 +351,14 @@ const middle = AppDef.fragment((h, model: AppModel, snapshot: Snapshot) => {
         ),
       h.p.class("mt-5 text-balance").children(sentences(`${title}.`, detail)),
       alerts,
+      lost,
     );
   }
   return centered.children(
     h.h1.class("headline").children(title),
     detail !== null && h.p.class("mt-2.5 whitespace-pre-line").children(detail),
     alerts,
+    lost,
   );
 });
 
@@ -327,7 +379,7 @@ export const nowPanel = AppDef.fragment((h, model: AppModel, snapshot: Snapshot)
       h.div
         .class("-mx-5 flex min-h-0 flex-1 flex-col overflow-y-auto px-5")
         .children(silentBells(h, model, snapshot), middle(h, model, snapshot)),
-      h.div.class("grid gap-2").children(
+      h.div.class("grid grid-cols-1 gap-2").children(
         ringButton(h, snapshot),
         canStillRing(snapshot) &&
           Button(h)
@@ -336,6 +388,7 @@ export const nowPanel = AppDef.fragment((h, model: AppModel, snapshot: Snapshot)
               Icon(h, snapshot.muted ? "soundOn" : "soundOff"),
               snapshot.muted ? "Batalkan senyap" : "Senyapkan hari ini",
             ),
+        usualSound(h, snapshot),
         volumeSlider(h, {
           held: model.volume,
           saved: snapshot.volume,
