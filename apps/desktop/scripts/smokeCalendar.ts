@@ -96,7 +96,10 @@ export const checkCalendar = async (app: App, meter: SpeakerMeter | undefined) =
 
   const screen = await openScreen(app);
   await typeDayOff(screen, today);
-  await says(screen, `Bel ${shownTime(silent)} hari ini tidak akan berbunyi, juga 1 bel`);
+  await says(
+    screen,
+    "Belum berlaku: kalender. Jika diberlakukan, 2 bel hari ini tidak akan berbunyi.",
+  );
   await screen.click("button", "Berlakukan");
   await says(screen, "Sudah berlaku.");
   const applied = Date.now();

@@ -8,17 +8,9 @@ import * as UiSchema from "effect/ui/UiSchema";
 import type { Requests } from "./ask.ts";
 import * as Dates from "./dates.ts";
 import * as Editing from "./editing.ts";
-import {
-  aboutToday,
-  aboutWaiting,
-  draftOf,
-  isWaiting,
-  liveOf,
-  type Waiting,
-  waitingIn,
-} from "./plan.ts";
+import { aboutToday, draftOf, liveOf, notYet, partsOf, type Waiting, waitingIn } from "./plan.ts";
 import { UndatedBells } from "./undated.ts";
-import { dayAndMonth, daysOf, fullDate, listOf, WEEKDAYS } from "./words.ts";
+import { dayAndMonth, daysOf, fullDate, quoted, WEEKDAYS } from "./words.ts";
 
 /** Which bells the editor begins with. */
 export const EditorStart = UiSchema.TaggedEnum({
@@ -247,13 +239,17 @@ export const isListChanged = ({ editing, place, before, isCopy }: Placed) => {
   return place.isLater && place.startsOn !== before.startsOn;
 };
 
-/** The bells of other days that the list replaces or removes. */
-const aboutLosses = ({ editing, before, isCopy }: Placed) => {
+/** The days whose old bells the list replaces or removes, and the words for it. */
+const lossesOf = ({ editing, before, isCopy }: Placed) => {
   const { isEmpty, days } = Editing.losses(editing, before.week);
-  if (isCopy || days.length === 0) return [];
-  return isEmpty
-    ? [`Semua bel ${daysOf(days)} akan dihapus.`]
-    : [`Bel ${daysOf(days)} akan diganti dengan daftar ini.`];
+  if (isCopy || days.length === 0) return { days: [], words: () => "" };
+  return {
+    days,
+    words: (whose = "") =>
+      isEmpty
+        ? `semua bel ${daysOf(days)}${whose} dihapus`
+        : `bel ${daysOf(days)}${whose} diganti dengan daftar ini`,
+  };
 };
 
 /** What waits beside the list, and goes live or away together with it. */
@@ -272,80 +268,73 @@ export const waitingBeside = ({ place, listing }: Placed, snapshot: Snapshot): W
   };
 };
 
-/** What the list does to the usual week, once somebody applies it. */
+/** What the list does to a usual week, and what else waits. */
 const aboutWeek = (
   placed: Placed,
-  startsOn: LocalDate | null,
-  isLater: boolean,
+  { startsOn, isLater }: typeof Place.cases.Week.Type,
   snapshot: Snapshot,
 ) => {
   const today = dateOf(snapshot.minute);
   const { later } = placed.listing;
-  const losses = aboutLosses(placed);
-  const beside = waitingBeside(placed, snapshot);
-  const also = isWaiting(beside) ? [aboutWaiting(beside, snapshot, true)] : [];
+  const losses = lossesOf(placed);
+  const beside = partsOf(waitingBeside(placed, snapshot), snapshot, true);
   if (startsOn !== null) {
     const isReplaced = !isLater && later !== null && later.from !== startsOn;
-    return [
-      ...losses,
-      `Jadwal lama dipakai sampai ${fullDate(addDays(startsOn, -1), today)}.`,
-      ...(isReplaced ? [`Jadwal baru mulai ${dayAndMonth(later.from, today)} akan diganti.`] : []),
-      ...also,
-    ];
+    const instead = isReplaced ? `, menggantikan yang mulai ${dayAndMonth(later.from, today)}` : "";
+    const lost = losses.words();
+    return {
+      parts: [`jadwal baru mulai ${fullDate(startsOn, today)}${instead}`, ...beside],
+      more: lost === "" ? "" : `${lost.charAt(0).toUpperCase()}${lost.slice(1)}.`,
+    };
   }
-  if (losses.length > 0) return [...losses, ...also];
-  if (Editing.isEmpty(snapshot.live)) return ["Belum berlaku.", ...also];
-  if (later !== null && !isLater) {
-    return [`Jadwal baru mulai ${dayAndMonth(later.from, today)} tidak ikut berubah.`, ...also];
-  }
-  const old = listOf([
-    "Jadwal",
-    ...(beside.hasDates ? ["kalender"] : []),
-    ...(beside.hasSound ? ["suara"] : []),
-  ]);
-  return [`Belum berlaku. ${old} lama masih dipakai.`];
+  const changed = Editing.changedDays(snapshot.live, workOf(placed).week);
+  const rest = changed.filter((day) => !losses.days.includes(day));
+  // The later week has bells of its own, so this change ends where that one begins.
+  const last =
+    later === null || isLater ? "" : ` sampai ${dayAndMonth(addDays(later.from, -1), today)}`;
+  return {
+    parts: [
+      ...(losses.days.length > 0 ? [`${losses.words()}${last}`] : []),
+      ...(rest.length > 0 ? [`bel ${daysOf(rest)}${last}`] : []),
+      ...beside,
+    ],
+    more: "",
+  };
 };
 
-/** What the list does to the dates of a row, once somebody applies it. */
-const aboutRow = (placed: Placed, id: CalendarRowId, snapshot: Snapshot) => {
-  const { editing, before, isCopy, listing } = placed;
-  const row = listing.rows.find((each) => each.id === id);
-  if (row === undefined) return [];
-  const beside = waitingBeside(placed, snapshot);
-  const also = isWaiting(beside) ? [aboutWaiting(beside, snapshot, true)] : [];
-  const { week, listing: next } = workOf(placed);
-  const { calendar } = Dates.split(next);
-  const today = aboutToday(
-    liveOf(snapshot),
-    { week, usualSound: snapshot.sounds.usual.draft, calendar },
-    snapshot.minute,
-  );
-  if (next.rows.every((each) => each.id !== id || each.bells === null)) {
-    const isOne = row.dates !== null && row.dates.from === row.dates.to;
-    const what = `Tanpa bel, ${isOne ? "tanggal ini" : "semua tanggal ini"}`;
-    if (isCopy) return [`${what} tetap libur.`];
-    return [`${what} menjadi libur.`, ...(today === null ? [] : [today]), ...also];
+/** What the list does to the dates of a row, and what else waits. */
+const aboutRow = (placed: Placed, row: Dates.DateRow, snapshot: Snapshot) => {
+  const { editing, before, isCopy } = placed;
+  const beside = partsOf(waitingBeside(placed, snapshot), snapshot, true);
+  const name = quoted(Dates.nameOf(row));
+  if (!Editing.hasBells(editing)) return { parts: [`${name} menjadi libur`, ...beside], more: "" };
+  if (!isCopy) {
+    const losses = lossesOf(placed);
+    const what = losses.days.length > 0 ? losses.words(` pada ${name}`) : `bel ${name}`;
+    return { parts: [what, ...beside], more: "" };
   }
-  const forgotten = isCopy ? Editing.daysAsUsual(editing, before.week, daysIn(placed)) : [];
-  const said = [
-    ...aboutLosses(placed),
-    ...(today === null ? [] : [today]),
-    ...(forgotten.length === 0 ? [] : [`${daysOf(forgotten)} masih memakai bel biasa.`]),
-  ];
-  if (said.length > 0) return [...said, ...also];
-  return [
-    isCopy
-      ? "Belum berlaku. Bel hari ini tidak berubah."
-      : `Belum berlaku. Hanya mengubah ${Dates.nameOf(row)}.`,
-    ...also,
-  ];
+  const asUsual = Editing.daysAsUsual(editing, before.week, daysIn(placed));
+  return {
+    parts: [`${name} tidak lagi libur`, ...beside],
+    more: asUsual.length === 0 ? "" : `${daysOf(asUsual)} memakai jadwal biasa.`,
+  };
 };
 
 /** What the bar at the bottom says about a list that can go live. */
 export const aboutList = (placed: Placed, snapshot: Snapshot) => {
-  const { place } = placed;
-  return Place.match(place, {
-    Week: ({ startsOn, isLater }) => aboutWeek(placed, startsOn, isLater, snapshot),
-    Row: ({ id }) => aboutRow(placed, id, snapshot),
-  }).join(" ");
+  const { place, listing } = placed;
+  const row = place._tag === "Row" ? listing.rows.find(({ id }) => id === place.id) : undefined;
+  const { week, listing: next } = workOf(placed);
+  const edited = {
+    week,
+    usualSound: snapshot.sounds.usual.draft,
+    calendar: Dates.split(next).calendar,
+  };
+  const { parts, more } =
+    place._tag === "Week"
+      ? aboutWeek(placed, place, snapshot)
+      : row === undefined
+        ? { parts: [], more: "" }
+        : aboutRow(placed, row, snapshot);
+  return notYet(parts, aboutToday(edited, snapshot), more);
 };

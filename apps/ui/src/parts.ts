@@ -91,14 +91,45 @@ export const fieldClass = (isWrong: boolean) =>
 export const Alert = <M>(h: Html.H<M>) =>
   h.p.attr("role", "alert").class("font-medium text-pretty wrap-anywhere text-alarm");
 
+/** The sentence of the bar at the bottom. */
+export type Note = {
+  readonly kind: "alert" | "quiet" | "plain";
+  readonly words: string;
+  /** Whether it answers a click, so that a screen reader says it at once. */
+  readonly isNews?: boolean;
+};
+
+const Sentence = <M>(h: Html.H<M>, { kind, words, isNews = false }: Note) => {
+  if (kind === "alert") return Alert(h).children(words);
+  return h.p
+    .attr("role", isNews ? "status" : undefined)
+    .class("text-pretty wrap-anywhere", kind === "quiet" && "text-muted-foreground")
+    .children(words);
+};
+
+/** A letter is about half as wide as the text is high, and a line rarely ends at the edge. */
+const HALF_A_LETTER = 0.26;
+
 /** The bar at the bottom: one sentence, then the buttons that answer it. */
 export const Footer = <M, C extends View.Children<M>>(
   h: Html.H<M>,
-  options: { readonly note: View.Input<M>; readonly buttons: C },
-) =>
-  h.footer
-    .class("flex min-h-14 shrink-0 items-center gap-2 border-t border-border py-2 pr-5 pl-7")
-    .children(h.div.class("mr-auto min-w-0").children(options.note), options.buttons);
+  options: { readonly id?: string; readonly note: Note | null; readonly buttons: C },
+) => {
+  const { id, note, buttons } = options;
+  return h.footer
+    .class(
+      "flex min-h-14 shrink-0 flex-wrap items-center gap-2 border-t border-border py-2 pr-5 pl-7",
+    )
+    .children(
+      h.div
+        .attr("id", id)
+        .class("min-w-0 flex-1")
+        // Asks for the width of two lines. With less beside the buttons, the sentence goes above them.
+        .style({ flexBasis: `${(note?.words.length ?? 0) * HALF_A_LETTER}em` })
+        .children(note && Sentence(h, note)),
+      h.div.class("ml-auto flex gap-2").children(buttons),
+    );
+};
 
 type TitleOptions<M> = {
   readonly name: string;

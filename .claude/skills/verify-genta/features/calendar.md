@@ -21,7 +21,7 @@ A person plans dates that do not follow the usual week: days off, dates with bel
 Preconditions: an open window, and no live bells. `checkCalendar` in `smokeCalendar.ts` takes two minutes and does these steps on the screen:
 
 - **Overlap.** `SaveCalendar` with two rows with bells for today answers `Overlapping`. The script sends it through `window.genta`, because the screen never sends such rows.
-- **Day off.** Click **Kalender**, type today and tomorrow as one range, **Enter**, and `Perawatan mesin`. The footer names the bell that will not ring. **Berlakukan** makes it live. The heading is **Hari ini libur**, and `next` is after the last date. Fifteen seconds into the minute of the first usual bell, the meter has heard nothing, the record and the snapshot have no bell in that minute, and the page has no alert and no word such as **Terlewat**.
+- **Day off.** Click **Kalender**, type today and tomorrow as one range, **Enter**, and `Perawatan mesin`. The footer counts the bells of today that will not ring. **Berlakukan** makes it live. The heading is **Hari ini libur**, and `next` is after the last date. Fifteen seconds into the minute of the first usual bell, the meter has heard nothing, the record and the snapshot have no bell in that minute, and the page has no alert and no word such as **Terlewat**.
 - **End.** Click **Akhiri libur**. The heading becomes the time of the second bell. It rings: the meter hears it in its minute, and the record says `rang`. The first minute still has no ring.
 - **Undo.** Click **Urungkan**. The heading is **Hari ini libur** again. Today stays a day off for the next check.
 

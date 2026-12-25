@@ -14,12 +14,12 @@ import * as Dates from "./dates.ts";
 import * as Editing from "./editing.ts";
 import {
   AddButton,
-  Alert,
   Button,
   EnterHint,
   fieldClass,
   Footer,
   Icon,
+  type Note,
   RemoveButton,
   Title,
 } from "./parts.ts";
@@ -35,11 +35,13 @@ import {
   workOf,
 } from "./placed.ts";
 import {
-  aboutWaiting,
+  aboutDraft,
   draftOf,
   hasNoBells,
   isWaiting,
   liveOf,
+  notYet,
+  partsOf,
   Plan,
   samePlan,
   waitingIn,
@@ -522,31 +524,35 @@ const footer = EditorDef.fragment((h, model: EditorModel, settling: Settled) => 
     settled.place._tag === "Week" &&
     (settled.mistypedStart !== null || settled.place.startsOn === null);
   const isWaitingAlone = !hasChanged && !isCopy && !isInCalendar && isWaiting(beside);
-  const note = () => {
+  const note = (): Note | null => {
     const start = mistypedStart && Dates.parseStart(mistypedStart, dateOf(snapshot.minute));
     if (mistypedStart !== null && start && "why" in start) {
-      return Alert(h).children(aboutNoDates(mistypedStart, start.why));
+      return { kind: "alert", words: aboutNoDates(mistypedStart, start.why) };
     }
-    if (mistyped !== undefined) return Alert(h).children(aboutMistyped(mistyped));
-    if (late !== undefined) return Alert(h).children(askForTime(late));
-    if (model.failure !== null) return Alert(h).children(aboutFailure(model.failure));
-    if (clash !== null) return Alert(h).children(aboutClash([clash[0].name, clash[1].name]));
-    if (isAskingStart) {
-      return h.p.class("text-muted-foreground").children("Tulis tanggal mulai, misalnya 1/2.");
+    if (mistyped !== undefined) return { kind: "alert", words: aboutMistyped(mistyped) };
+    if (late !== undefined) return { kind: "alert", words: askForTime(late) };
+    if (model.failure !== null) return { kind: "alert", words: aboutFailure(model.failure) };
+    if (clash !== null) {
+      return { kind: "alert", words: aboutClash([clash[0].name, clash[1].name]) };
     }
+    if (isAskingStart) return { kind: "quiet", words: "Tulis tanggal mulai, misalnya 1/2." };
     if (isFirst) return null;
-    if (editing.days.length === 0) return h.p("Pilih hari untuk bel ini.");
-    if (isWaitingAlone) return h.p(aboutWaiting(beside, snapshot));
-    if (isCopy && Editing.hasBells(editing) && !Editing.isChanged(editing, before.week)) {
-      return h.p("Bel ini disalin dari jadwal biasa.");
+    if (editing.days.length === 0) return { kind: "plain", words: "Pilih hari untuk bel ini." };
+    if (isWaitingAlone) {
+      return { kind: "plain", words: notYet(partsOf(beside, snapshot), aboutDraft(snapshot)) };
     }
-    if (!hasChanged && !isCopy) {
-      return h.p.class("text-muted-foreground").children("Belum ada perubahan.");
+    if (isCopy && !Editing.hasBells(editing)) {
+      return { kind: "plain", words: "Tanpa bel, tanggal ini tetap libur." };
     }
-    return h.p(aboutList(settled, snapshot));
+    if (isCopy && !Editing.isChanged(editing, before.week)) {
+      return { kind: "plain", words: "Bel ini disalin dari jadwal biasa." };
+    }
+    if (!hasChanged) return { kind: "quiet", words: "Belum ada perubahan." };
+    return { kind: "plain", words: aboutList(settled, snapshot) };
   };
   return Footer(h, {
-    note: h.div.id("editor-note").children(note()),
+    id: "editor-note",
+    note: note(),
     buttons: [
       Button(h, "quiet").on("click", EditorMessage.ClickedCancel()).children("Batal"),
       Button(h, "primary")

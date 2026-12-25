@@ -14,18 +14,18 @@ import * as Dates from "./dates.ts";
 import { Editor } from "./Editor.ts";
 import {
   AddButton,
-  Alert,
   Button,
   EnterHint,
   fieldClass,
   Footer,
   Icon,
+  type Note,
   RemoveButton,
   Title,
 } from "./parts.ts";
 import { EditorStart, save } from "./placed.ts";
-import { aboutToday, aboutWaiting, draftOf, isWaiting, liveOf, waitingIn } from "./plan.ts";
-import { DAY, fullDate, listOf, shortDates, WEEKDAYS } from "./words.ts";
+import { aboutToday, draftOf, isWaiting, liveOf, notYet, partsOf, waitingIn } from "./plan.ts";
+import { DAY, fullDate, listOf, quoted, shortDates, WEEKDAYS } from "./words.ts";
 
 const Field = Schema.Struct({ id: CalendarRowId, field: Schema.Literals(["dates", "name"]) });
 type Field = typeof Field.Type;
@@ -466,58 +466,66 @@ const dateRow = CalendarDef.fragment(
   },
 );
 
-/** What else the user changed, before a sentence about today would say it. */
+/** What the user takes out of the live calendar, when nothing else waits beside it. */
 const aboutRemoved = (listing: Dates.Listing, { calendar }: Snapshot) => {
   const kept = new Set(listing.rows.map(({ id }) => id));
   const names = calendar.live.rows.filter(({ id }) => !kept.has(id)).map(({ name }) => name);
-  if (names.length > 2) return `${names.length} tanggal akan dihapus.`;
-  if (names.length > 0) return `${listOf(names.map((name) => `“${name}”`))} akan dihapus.`;
-  return listing.later === null && calendar.live.later !== null
-    ? "Jadwal baru akan dibatalkan."
-    : null;
+  if (names.length > 2) return `${names.length} tanggal dihapus`;
+  if (names.length > 0) return `${listOf(names.map(quoted))} dihapus`;
+  return listing.later === null && calendar.live.later !== null ? "jadwal baru dibatalkan" : null;
+};
+
+/** What the list changes, together with what else waits. */
+const aboutListing = (listing: Dates.Listing, snapshot: Snapshot) => {
+  const edited = { ...draftOf(snapshot), calendar: Dates.split(listing).calendar };
+  // A row without dates changes nothing that Genta knows, and waits all the same.
+  const waiting = { ...waitingIn(liveOf(snapshot), edited), hasDates: true };
+  const isAlone = waiting.days.length === 0 && !waiting.hasSound;
+  const today = aboutToday(edited, snapshot);
+  const removed = isAlone && today === null ? aboutRemoved(listing, snapshot) : null;
+  return notYet(
+    removed === null ? partsOf(waiting, snapshot) : [removed],
+    today,
+    removed === null ? "Bel hari ini tidak berubah." : "",
+  );
 };
 
 const footer = CalendarDef.fragment((h, model: CalendarModel, settled: CalendarModel) => {
   const { snapshot } = h.props;
   const { listing, needsDates, isApplied, failure } = settled;
   const { calendar, unfinished } = Dates.split(listing);
-  const live = liveOf(snapshot);
   const isChanged =
     !isApplied && (unfinished.length > 0 || !Dates.sameCalendar(calendar, snapshot.calendar.live));
   const { clash } = problemsOf(settled);
   const wrong = wrongIn(model, settled);
   const asked = listing.rows.find(({ id }) => id === needsDates);
-  const note = () => {
+  const note = (): Note => {
     if (wrong !== undefined) {
       const typed = wrong.mistyped?.trim() ?? "";
       const why = Dates.parseDates(typed, todayIn(h.props));
-      return Alert(h).children(
-        typed === ""
-          ? askFor(wrong)
-          : aboutNoDates(typed, typeof why === "string" ? why : "unreadable"),
-      );
+      return {
+        kind: "alert",
+        words:
+          typed === ""
+            ? askFor(wrong)
+            : aboutNoDates(typed, typeof why === "string" ? why : "unreadable"),
+      };
     }
-    if (asked !== undefined) return Alert(h).children(askFor(asked));
-    if (failure !== null) return Alert(h).children(aboutFailure(failure));
-    if (clash !== null) return Alert(h).children(aboutClash([clash[0].name, clash[1].name]));
-    const quiet = h.p.class("text-muted-foreground");
-    if (isApplied) return quiet.attr("role", "status").children("Sudah berlaku.");
-    if (!isChanged) {
-      return quiet.children(listing.rows.some(Dates.isBlank) ? HOW : "Belum ada perubahan.");
+    if (asked !== undefined) return { kind: "alert", words: askFor(asked) };
+    if (failure !== null) return { kind: "alert", words: aboutFailure(failure) };
+    if (clash !== null) {
+      return { kind: "alert", words: aboutClash([clash[0].name, clash[1].name]) };
     }
-    const edited = { ...draftOf(snapshot), calendar };
-    const today = aboutToday(live, edited, snapshot.minute);
-    const beside = { ...waitingIn(live, draftOf(snapshot)), hasDates: false, start: null };
-    return h.p(
-      [
-        today ??
-          `Belum berlaku. ${aboutRemoved(listing, snapshot) ?? "Bel hari ini tidak berubah."}`,
-        ...(isWaiting(beside) ? [aboutWaiting(beside, snapshot, true)] : []),
-      ].join(" "),
-    );
+    if (isApplied) return { kind: "quiet", words: "Sudah berlaku.", isNews: true };
+    if (isChanged) return { kind: "plain", words: aboutListing(listing, snapshot) };
+    return {
+      kind: "quiet",
+      words: listing.rows.some(Dates.isBlank) ? HOW : "Belum ada perubahan.",
+    };
   };
   return Footer(h, {
-    note: h.div.id("calendar-note").children(note()),
+    id: "calendar-note",
+    note: note(),
     buttons: isChanged
       ? [
           Button(h, "quiet")

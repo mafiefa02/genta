@@ -2,7 +2,7 @@ import { type BellSound, Schedule, SHIPPED_BELL, soundOf } from "@genta/desktop/
 import { Reply } from "@genta/desktop/screen/bridge";
 import type { Snapshot } from "@genta/desktop/screen/contract";
 
-import { listOf } from "./words.ts";
+import { listOf, quoted } from "./words.ts";
 
 export const { sound: Sound } = Schedule.fields;
 export type Sound = typeof Sound.Type;
@@ -16,7 +16,7 @@ const withoutType = (file: SoundFile) => file.replace(/\.[^.]*$/, "");
 export const nameOf = (sound: Sound) => (sound === null ? "Bel bawaan" : withoutType(sound));
 
 /** The name inside a sentence. */
-export const quote = (sound: Sound) => (sound === null ? "bel bawaan" : `“${withoutType(sound)}”`);
+export const quote = (sound: Sound) => (sound === null ? "bel bawaan" : quoted(withoutType(sound)));
 
 /** Whether the bell that ships with Genta has to stand in for it. */
 export const isLost = (sound: Sound, { added }: Sounds) =>

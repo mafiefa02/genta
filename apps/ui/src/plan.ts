@@ -1,5 +1,5 @@
 import { changeToday, type DayKind } from "@genta/desktop/bells/calendar";
-import { dateOf, type LocalMinute, showTime, type Weekday } from "@genta/desktop/bells/localTime";
+import { dateOf, showTime, type Weekday } from "@genta/desktop/bells/localTime";
 import { Schedule, Week, type WeekPlan } from "@genta/desktop/bells/schedule";
 import type { Snapshot } from "@genta/desktop/screen/contract";
 import * as Schema from "effect/Schema";
@@ -7,7 +7,7 @@ import * as Schema from "effect/Schema";
 import { sameCalendar } from "./dates.ts";
 import { changedDays, isEmpty, sameWeek } from "./editing.ts";
 import { quote } from "./sounds.ts";
-import { daysOf, fullDate, listOf } from "./words.ts";
+import { fullDate, someDaysOf } from "./words.ts";
 
 /** Everything that a publish makes live, together. */
 export const Plan = Schema.Struct({
@@ -64,44 +64,63 @@ export const waitingIn = (live: WeekPlan, draft: WeekPlan): Waiting => {
 export const isWaiting = ({ days, hasDates, hasSound }: Waiting) =>
   days.length > 0 || hasDates || hasSound;
 
-/** Names everything that waits. `isAlso` puts it behind a sentence about another change. */
-export const aboutWaiting = (
-  { days, start, hasDates, hasSound }: Waiting,
+/** Names everything that waits, for `notYet`. One thing alone gets its details. */
+export const partsOf = (
+  waiting: Waiting,
   { minute, sounds }: Pick<Snapshot, "minute" | "sounds">,
-  isAlso = false,
+  isBeside = false,
 ) => {
-  const notYet = isAlso ? "juga belum berlaku." : "belum berlaku.";
-  if (days.length === 0 && !hasDates) return `Suara ${quote(sounds.usual.draft)} ${notYet}`;
-  if (days.length === 0 && start !== null && !hasSound) {
-    return `Jadwal baru mulai ${fullDate(start, dateOf(minute))} ${notYet}`;
-  }
-  const what = [
-    ...(days.length > 0 ? [`untuk ${daysOf(days)}`] : []),
-    ...(hasDates ? ["kalender"] : []),
-    ...(hasSound ? ["suara"] : []),
+  const { days, start, hasDates, hasSound } = waiting;
+  const isAlone =
+    !isBeside && [days.length > 0, hasDates, hasSound].filter((each) => each).length === 1;
+  const from = isAlone && start !== null ? ` mulai ${fullDate(start, dateOf(minute))}` : "";
+  return [
+    ...(days.length > 0 ? [`bel ${someDaysOf(days)}`] : []),
+    ...(hasDates ? [start === null ? "kalender" : `jadwal baru${from}`] : []),
+    ...(hasSound ? [isAlone ? `suara ${quote(sounds.usual.draft)}` : "suara"] : []),
   ];
-  return `Perubahan ${listOf(what)} ${notYet}`;
+};
+
+/**
+ * The one sentence for everything that waits, on every bar. `today` is what `Berlakukan` does to
+ * today, and `more` what else to know when it does nothing to today.
+ */
+export const notYet = (parts: ReadonlyArray<string>, today: string | null, more = "") => {
+  const then = today === null ? more : `Jika diberlakukan, ${today}.`;
+  return `Belum berlaku: ${parts.join(", ")}.${then === "" ? "" : ` ${then}`}`;
 };
 
 /** What a publish does to today, or `null` when nothing of today changes. */
-export const aboutChange = (
+const aboutChange = (
   { day, lost, gained, otherSound }: Snapshot["calendar"]["ifPublished"],
   before: DayKind,
+  { muted, volume }: Snapshot,
 ) => {
   const [first] = lost;
   const [coming] = gained;
-  if (day._tag === "DayOff" && before._tag !== "DayOff") {
-    if (first === undefined) return "Hari ini akan libur.";
-    const others = lost.length > 1 ? `, juga ${lost.length - 1} bel sesudahnya` : "";
-    return `Bel ${showTime(first.time)} hari ini tidak akan berbunyi${others}.`;
-  }
   if (day._tag !== "DayOff" && before._tag === "DayOff") {
-    const next = coming === undefined ? "" : ` Bel ${showTime(coming.time)} akan berbunyi.`;
-    return `Hari ini tidak lagi libur.${next}`;
+    // No bell of a muted day rings, and none at volume 0.
+    return coming === undefined || muted || volume === 0
+      ? "hari ini tidak lagi libur"
+      : `bel hari ini berbunyi lagi mulai ${showTime(coming.time)}`;
   }
-  return lost.length + gained.length + otherSound.length > 0 ? "Bel hari ini akan berubah." : null;
+  if (first !== undefined && coming === undefined) {
+    const which = lost.length === 1 ? `bel ${showTime(first.time)}` : `${lost.length} bel`;
+    return `${which} hari ini tidak akan berbunyi`;
+  }
+  if (first !== undefined) return "bel hari ini berubah";
+  if (coming !== undefined) return "bel hari ini bertambah";
+  if (otherSound.length > 0) return "suara bel hari ini berubah";
+  return day._tag === "DayOff" && before._tag !== "DayOff" ? "hari ini libur" : null;
 };
 
+/** What the draft of Genta does to today. */
+export const aboutDraft = (snapshot: Snapshot) =>
+  aboutChange(snapshot.calendar.ifPublished, snapshot.calendar.today, snapshot);
+
 /** The same for a plan that is not saved yet. */
-export const aboutToday = (live: WeekPlan, edited: WeekPlan, minute: LocalMinute) =>
-  aboutChange(changeToday(live, edited, { minute }), changeToday(live, live, { minute }).day);
+export const aboutToday = (edited: WeekPlan, snapshot: Snapshot) => {
+  const { minute, calendar } = snapshot;
+  const change = changeToday(liveOf(snapshot), edited, { minute });
+  return aboutChange(change, calendar.today, snapshot);
+};

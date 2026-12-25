@@ -32,8 +32,9 @@ const FILE = SoundFile.make(`${NAME}.wav`);
 const TIME_TO_TYPE_MS = 50_000;
 
 const USUAL = /^Suara biasa:/;
-const WAITS = `Suara “${NAME}” belum berlaku.`;
-const STILL_RINGS = "Belum berlaku. Bel masih memakai bel bawaan.";
+const WAITS = `Belum berlaku: suara “${NAME}”.`;
+/** The left side marks the sound that it shows, because another one still rings. */
+const STILL_RINGS = "Belum berlaku.";
 
 /** Saves a state in light and dark. An open list closes when the page hides, so nothing hides it. */
 export const savePictures = async (

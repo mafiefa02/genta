@@ -25,11 +25,11 @@ Preconditions: an open window, no live bells, and the shipped bell as the usual 
 
 - **Hear.** Open the list on the left side. Nothing sounds by itself. **Dengarkan Bel bawaan** plays, and **Hentikan Bel bawaan** in the list silences it. In the list of a bell, play the tone and click **Hentikan suara** on the left side. The meter hears nothing for two seconds, so the click did not ring a bell either.
 - **Give one bell its own sound.** Type two bells for one minute and a third for the next. Click the note of the first bell, and then **Lagu istirahat**.
-- **Let a usual sound wait.** Choose the tone under **Suara**. The bar says **Suara “Lagu istirahat” belum berlaku.**, and the left side says which sound still rings. The two bells then sound for about eleven seconds: the tone, and then the shipped bell. Two tones would last six seconds, and two shipped bells seventeen.
+- **Let a usual sound wait.** Choose the tone under **Suara**. The bar says **Belum berlaku: suara “Lagu istirahat”.**, and the left side says **Belum berlaku.** above the choice. The two bells then sound for about eleven seconds: the tone, and then the shipped bell. Two tones would last six seconds, and two shipped bells seventeen.
 - **Apply it.** Click **Berlakukan**. The third bell sounds for about three seconds.
 - **Lose the file.** The left side says that the sound is gone, until the hook adds it again.
 - **Remove.** The list has no cross for a sound in use. After **Hapus semua** and **Berlakukan**, it has one, and the click removes the sound.
-- **Leave a bell without a weekday.** Type a bell, pick no day, close the window, and open it again. The bar says **1 bel belum punya hari.** and has no **Berlakukan**. **Lanjutkan** shows the bell, and **Batal** drops it.
+- **Leave a bell without a weekday.** Type a bell, pick no day, close the window, and open it again. The bar says **Belum berlaku: 1 bel belum punya hari.** and has no **Berlakukan**. **Lanjutkan** shows the bell, and **Batal** drops it.
 
 ## Driving `window.genta` with smoke.ts
 

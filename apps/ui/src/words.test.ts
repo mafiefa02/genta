@@ -29,7 +29,7 @@ describe("words", () => {
   it.each([
     [["monday"], "Senin"],
     [["monday", "tuesday", "wednesday"], "Senin–Rabu"],
-    [["monday", "wednesday", "sunday"], "Senin, Rabu, Minggu"],
+    [["monday", "wednesday", "sunday"], "Senin, Rabu, dan Minggu"],
   ] as const)("names the days %s", (days, words) => {
     assert.strictEqual(Words.daysOf(days), words);
   });

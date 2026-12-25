@@ -132,6 +132,12 @@ export const until = (date: LocalDate, today: LocalDate) => {
 export const listOf = (parts: ReadonlyArray<string>) =>
   parts.length < 3 ? parts.join(" dan ") : `${parts.slice(0, -1).join(", ")}, dan ${parts.at(-1)}`;
 
+const LONGEST_NAME = 32;
+
+/** A name that a person gave, short enough for a sentence with something else to say. */
+export const quoted = (name: string) =>
+  `“${name.length > LONGEST_NAME ? `${name.slice(0, LONGEST_NAME - 1).trimEnd()}…` : name}”`;
+
 /** Names days that are in week order. */
 export const daysOf = (days: ReadonlyArray<Weekday>) => {
   const [first] = days;
@@ -140,5 +146,11 @@ export const daysOf = (days: ReadonlyArray<Weekday>) => {
   const isRun = WEEKDAYS.indexOf(last) - WEEKDAYS.indexOf(first) === days.length - 1;
   return isRun && days.length > 1
     ? `${DAY[first]}–${DAY[last]}`
-    : days.map((day) => DAY[day]).join(", ");
+    : listOf(days.map((day) => DAY[day]));
+};
+
+/** The same in a few words, for a sentence that names more than days. */
+export const someDaysOf = (days: ReadonlyArray<Weekday>) => {
+  const all = daysOf(days);
+  return all.includes(",") ? `${days.length} hari` : all;
 };

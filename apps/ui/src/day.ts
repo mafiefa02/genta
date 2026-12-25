@@ -24,15 +24,16 @@ import {
 import { aboutClash, aboutFailure } from "./complaints.ts";
 import { clashOf, listingOf } from "./dates.ts";
 import { AppDef, AppMessage, type AppModel } from "./definition.ts";
-import { Alert, Button, Footer, Icon } from "./parts.ts";
+import { Button, Footer, Icon, type Note } from "./parts.ts";
 import { EditorStart } from "./placed.ts";
 import {
-  aboutChange,
-  aboutWaiting,
+  aboutDraft,
   draftOf,
   hasNoBells,
   isWaiting,
   liveOf,
+  notYet,
+  partsOf,
   type Waiting,
   waitingIn,
 } from "./plan.ts";
@@ -170,44 +171,44 @@ const todayRows = AppDef.fragment((h, snapshot: Snapshot) => {
   );
 });
 
-/** What a draft would do to today, for a bar that can apply it without a look at the draft. */
-const ifApplied = ({ calendar }: Snapshot) => {
-  const change = aboutChange(calendar.ifPublished, calendar.today);
-  return change === null
-    ? ""
-    : ` Jika diberlakukan, ${change.charAt(0).toLowerCase()}${change.slice(1)}`;
+/** What keeps a draft from going live, or `null`. */
+const aboutLeftovers = ({ leftovers: { bells, dates } }: AppModel) => {
+  if (dates.length > 0) return `${dates.length} tanggal belum lengkap`;
+  return bells === null ? null : `${bells.rows.length} bel belum punya hari`;
 };
 
-const aboutLeftovers = ({ leftovers: { bells, dates } }: AppModel, { calendar }: Snapshot) => {
-  if (dates.length > 0) {
-    const clash = clashOf(listingOf(calendar.draft, dates).rows);
-    return clash === null
-      ? `${dates.length} tanggal belum lengkap.`
-      : aboutClash([clash[0].name, clash[1].name]);
+const aboutDraftBar = (waiting: Waiting, model: AppModel, snapshot: Snapshot): Note => {
+  const { failure, leftovers } = model;
+  if (failure?.about === "schedule") return { kind: "alert", words: aboutFailure(failure) };
+  const clash = clashOf(listingOf(snapshot.calendar.draft, leftovers.dates).rows);
+  if (clash !== null) {
+    return { kind: "plain", words: aboutClash([clash[0].name, clash[1].name]) };
   }
-  return bells === null ? null : `${bells.rows.length} bel belum punya hari.`;
+  const unfinished = aboutLeftovers(model);
+  const parts = partsOf(waiting, snapshot);
+  return {
+    kind: "plain",
+    words:
+      unfinished === null
+        ? notYet(parts, aboutDraft(snapshot))
+        : notYet([unfinished, ...parts], null),
+  };
 };
 
 const draftBar = AppDef.fragment((h, waiting: Waiting, model: AppModel, snapshot: Snapshot) => {
-  const { failure } = model;
-  const unfinished = aboutLeftovers(model, snapshot);
-  const hasMore = unfinished !== null || waiting.days.length > 0 || waiting.hasDates;
-  const note =
-    unfinished ??
-    `${aboutWaiting(waiting, snapshot)}${waiting.hasDates ? ifApplied(snapshot) : ""}`;
+  const isUnfinished = hasLeftovers(model);
+  // A sound has nothing to go on with, and "Kalender" above opens the dates.
+  const canResume = isUnfinished || waiting.days.length > 0 || waiting.start !== null;
   return Footer(h, {
-    note:
-      failure?.about === "schedule"
-        ? Alert(h).children(aboutFailure(failure))
-        : h.p.class("line-clamp-5 wrap-anywhere").children(note),
+    note: aboutDraftBar(waiting, model, snapshot),
     buttons: [
       Button(h, "quiet").on("click", AppMessage.ClickedDropDraft()).children("Buang"),
-      unfinished === null &&
-        Button(h, hasMore ? "plain" : "primary")
+      !isUnfinished &&
+        Button(h, canResume ? "plain" : "primary")
           .on("click", AppMessage.ClickedApplyDraft())
           .children("Berlakukan"),
-      // A sound alone leaves nothing to go on with.
-      hasMore && Button(h, "primary").on("click", AppMessage.ClickedResume()).children("Lanjutkan"),
+      canResume &&
+        Button(h, "primary").on("click", AppMessage.ClickedResume()).children("Lanjutkan"),
     ],
   });
 });
@@ -225,18 +226,18 @@ const endedBar = AppDef.fragment((h, name: string, { failure }: AppModel, snapsh
   return Footer(h, {
     note:
       failure?.about === "ending" && failure.request === "UndoEnd"
-        ? Alert(h).children(aboutFailure(failure))
-        : h.p
-            .attr("role", "status")
-            .class("line-clamp-3 wrap-anywhere")
-            .children(`“${name}” berakhir.${after}`),
+        ? { kind: "alert", words: aboutFailure(failure) }
+        : { kind: "plain", words: `“${name}” berakhir.${after}`, isNews: true },
     buttons: [Button(h).on("click", AppMessage.ClickedUndoEnd()).children("Urungkan")],
   });
 });
 
 const laterBar = AppDef.fragment((h, from: LocalDate, { minute }: Snapshot) =>
   Footer(h, {
-    note: h.p(`Jadwal baru mulai ${fullDate(from, localDateOf(minute))}.`),
+    note: {
+      kind: "plain",
+      words: `Jadwal baru mulai ${fullDate(from, localDateOf(minute))}.`,
+    },
     buttons: [Button(h).on("click", AppMessage.ClickedLater()).children("Lihat")],
   }),
 );
@@ -282,6 +283,15 @@ const startOf = (snapshot: Snapshot, date: LocalDate, add: boolean) => {
   return EditorStart.Usual({ day, add });
 };
 
+/** Whether the draft still has the bells that are in force. The calendar can have dropped them. */
+const isInDraft = ({ calendar: { draft } }: Snapshot, start: EditorStart) =>
+  EditorStart.match(start, {
+    Usual: () => true,
+    Later: () => draft.later !== null,
+    Row: ({ id }) => draft.rows.some((row) => row.id === id && row.bells !== null),
+    Resume: () => true,
+  });
+
 /** The right side: the bells of one weekday, and what happened to those of today. */
 export const dayPanel = AppDef.fragment((h, model: AppModel, snapshot: Snapshot) => {
   const { minute, sounds, calendar } = snapshot;
@@ -291,14 +301,14 @@ export const dayPanel = AppDef.fragment((h, model: AppModel, snapshot: Snapshot)
     .attrs({ "aria-label": "Jadwal", tabindex: "-1" })
     .class("flex min-w-0 flex-1 flex-col outline-none");
   const isLeft = hasLeftovers(model);
-  const canEdit = waiting.days.length === 0 && !waiting.hasDates && !isLeft;
+  const canEdit = waiting.days.length === 0 && !isLeft;
   const hasDraft = isWaiting(waiting) || isLeft;
   const bars = [
     calendar.ended !== null && endedBar(h, calendar.ended.name, model, snapshot),
     hasDraft && draftBar(h, waiting, model, snapshot),
     !hasDraft && calendar.live.later !== null && laterBar(h, calendar.live.later.from, snapshot),
   ];
-  if (noBellsYet(snapshot) && canEdit) {
+  if (noBellsYet(snapshot) && canEdit && !waiting.hasDates) {
     return section.children(
       h.div
         .class(PLACEHOLDER)
@@ -322,6 +332,7 @@ export const dayPanel = AppDef.fragment((h, model: AppModel, snapshot: Snapshot)
     }),
   );
   const why = aboutDate(snapshot, date);
+  const isEditable = canEdit && isInDraft(snapshot, startOf(snapshot, date, false));
   const edit = (add: boolean) =>
     AppMessage.ClickedEdit({ day, initial: startOf(snapshot, date, add) });
   return section.children(
@@ -338,7 +349,7 @@ export const dayPanel = AppDef.fragment((h, model: AppModel, snapshot: Snapshot)
           .class("last:-mr-3")
           .on("click", AppMessage.ClickedCalendar())
           .children("Kalender"),
-        canEdit && rows.length > 0 && Button(h).on("click", edit(false)).children("Ubah"),
+        isEditable && rows.length > 0 && Button(h).on("click", edit(false)).children("Ubah"),
       ),
     ),
     why !== null && h.p.class("shrink-0 pt-1 pr-5 pb-2 pl-7 wrap-anywhere").children(why),
@@ -348,7 +359,7 @@ export const dayPanel = AppDef.fragment((h, model: AppModel, snapshot: Snapshot)
           .class(PLACEHOLDER)
           .children(
             h.p.class(SENTENCE).children(`Tidak ada bel pada hari ${DAY[day]}.`),
-            canEdit && Button(h).on("click", edit(true)).children(Icon(h, "plus"), "Tambah bel"),
+            isEditable && Button(h).on("click", edit(true)).children(Icon(h, "plus"), "Tambah bel"),
           ),
     bars,
   );

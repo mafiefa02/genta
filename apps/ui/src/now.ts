@@ -239,8 +239,9 @@ const usualSound = AppDef.fragment((h, snapshot: Snapshot) => {
     isUsualWaiting(sounds) &&
       h.p
         .id("usual-note")
-        .class("mt-1 mb-1 line-clamp-3 text-sm text-pretty wrap-anywhere text-muted-foreground")
-        .children(`Belum berlaku. Bel masih memakai ${quote(sounds.usual.live)}.`),
+        .attr("title", `Bel masih memakai ${quote(sounds.usual.live)}.`)
+        .class("mt-1 text-sm text-muted-foreground")
+        .children("Belum berlaku."),
     h.div.class("flex h-8 items-center gap-2.5 text-muted-foreground").children(
       h.span.attr("aria-hidden", "true").children("Suara"),
       SoundMenu(h, {
