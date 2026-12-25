@@ -62,4 +62,4 @@ It does not call `Screen.snapshot`, because that opens hidden windows. So with t
 - When Genta quits between the end of a bell's minute and the next look, at most five seconds later, no notification comes. The tray still says it after the start.
 - After a restart in the minute before a bell without a speaker, Genta warns about that bell a second time.
 - A bell of 23:59 is announced only by a Genta that runs at 00:00. The tray and the screen show only today.
-- After a tooltip changes, UI Automation gives the old text and the new text as the name of the icon. The taskbar of Windows does this to every program. The tooltip on the screen has only the new text, but a screen reader may say both.
+- After a tooltip changes, UI Automation gives the old text and the new text as the name of the icon. The taskbar does the same to an icon that was made without Electron. The tooltip on the screen has only the new text, but a screen reader may say both.
