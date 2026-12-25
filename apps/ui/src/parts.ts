@@ -107,8 +107,8 @@ const Sentence = <M>(h: Html.H<M>, { kind, words, isNews = false }: Note) => {
     .children(words);
 };
 
-/** A letter is about half as wide as the text is high, and a line rarely ends at the edge. */
-const HALF_A_LETTER = 0.26;
+/** In `em`. A line rarely ends at the edge, so this is a little more than half. */
+const HALF_A_LETTER = { alert: 0.29, quiet: 0.26, plain: 0.26 };
 
 /** The bar at the bottom: one sentence, then the buttons that answer it. */
 export const Footer = <M, C extends View.Children<M>>(
@@ -125,7 +125,9 @@ export const Footer = <M, C extends View.Children<M>>(
         .attr("id", id)
         .class("min-w-0 flex-1")
         // Asks for the width of two lines. With less beside the buttons, the sentence goes above them.
-        .style({ flexBasis: `${(note?.words.length ?? 0) * HALF_A_LETTER}em` })
+        .style({
+          flexBasis: `${note === null ? 0 : note.words.length * HALF_A_LETTER[note.kind]}em`,
+        })
         .children(note && Sentence(h, note)),
       h.div.class("ml-auto flex gap-2").children(buttons),
     );

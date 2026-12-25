@@ -506,6 +506,7 @@ const dateRow = CalendarDef.fragment(
             },
           ),
         input("name", NameField)
+          .attr("title", name)
           .attrs({
             placeholder: "Nama, misalnya Cuti bersama",
             "aria-label": `Nama ${textOf(row, "dates", todayIn(h.props))}`.trim(),
@@ -654,7 +655,7 @@ const list = CalendarDef.fragment((h, model: CalendarModel) => {
       .children(h.h2.class("font-semibold").children("Kalender")),
     h.ul
       .attr("aria-label", "Tanggal")
-      .class("min-h-0 flex-1 overflow-y-auto pt-1 pr-5 pb-1 pl-7")
+      .class("more-below min-h-0 flex-1 overflow-y-auto pt-1 pr-5 pb-1 pl-7")
       .children(
         listing.rows.map((row) =>
           dateRow(h, model, row, settled.needsDates === row.id || wrong?.id === row.id),

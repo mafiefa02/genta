@@ -75,6 +75,30 @@
   }
 }
 
+/* Fades the last line of a list while there is more below it. Without a scrollbar in sight, a list
+   that ends exactly between two lines looks complete. */
+@utility more-below {
+  scroll-padding-block-end: 2.5rem;
+  /* A list that has nothing to scroll has no timeline, and so no mask at all. */
+  animation: more-below linear both;
+  animation-timeline: scroll(self);
+}
+@keyframes more-below {
+  0%,
+  100% {
+    mask-image: linear-gradient(to top, transparent, black 2.5rem);
+    mask-size: 100% calc(100% + 2.5rem);
+    mask-repeat: no-repeat;
+  }
+  0%,
+  90% {
+    mask-position: 0 100%;
+  }
+  100% {
+    mask-position: 0 0;
+  }
+}
+
 @layer base {
   * {
     scrollbar-width: thin;

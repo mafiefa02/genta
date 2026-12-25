@@ -676,7 +676,7 @@ export const Editor = EditorDef.make({
               .children("Tidak ada bel.")
           : h.ul
               .attr("aria-label", "Bel")
-              .class("min-h-0 flex-1 overflow-y-auto pt-1 pr-5 pb-1 pl-7")
+              .class("more-below min-h-0 flex-1 overflow-y-auto pt-1 pr-5 pb-0.5 pl-7")
               .children(rows.map((row) => bellRow(h, model, row, isWrong(row)))),
         h.div.class("mb-2 flex h-10 shrink-0 items-center gap-2 pr-5 pl-7").children(
           AddButton(h)

@@ -190,6 +190,15 @@ export const STATES = {
   dayOffFailing: () => makeFakeGenta(shown({ ...DAY_OFF, health: failing })),
   dayOffVolume: () => makeFakeGenta(shown({ ...DAY_OFF, volume: Volume.make(0) })),
   dayOffMuted: () => makeFakeGenta(shown({ ...DAY_OFF, muted: true })),
+  dayOffAllWaiting: () =>
+    makeFakeGenta(
+      shown({
+        draft: DRAFT,
+        ...usualSound(null, SONG),
+        ...planned({ rows: [REPAIR] }, { rows: [REPAIR, LEAVE] }),
+      }),
+      { files: FILES },
+    ),
   dayOffSounding: () => makeFakeGenta(shown({ ...DAY_OFF, sounding: true })),
   dayOffForever: () =>
     makeFakeGenta(shown(planned({ rows: [dates("2027-01-04", "2028-03-01", "Renovasi gedung")] }))),
