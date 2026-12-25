@@ -16,7 +16,7 @@ const DayPlanRow = Schema.Struct({
 
 type StoreError = SqlError.SqlError | Schema.SchemaError;
 
-/** The day plans and schedules that staff edit. Nothing here changes what rings. */
+/** The day plans and schedules that the user edits. Nothing here changes what rings. */
 export class Schedules extends Context.Service<
   Schedules,
   {
@@ -26,6 +26,8 @@ export class Schedules extends Context.Service<
     /** Adds the schedule, or replaces the one with the same id. Its day plans must exist. */
     readonly saveSchedule: (schedule: Schedule) => Effect.Effect<void, StoreError>;
     readonly schedules: Effect.Effect<ReadonlyArray<Schedule>, StoreError>;
+    /** Saves the week as a schedule in which every weekday has a day plan of its own. */
+    readonly saveWeek: (id: ScheduleId, week: Week) => Effect.Effect<void, StoreError>;
     /** The bells that the schedule gives each weekday now. */
     readonly week: (id: ScheduleId) => Effect.Effect<Week, StoreError | Cause.NoSuchElementError>;
   }
@@ -48,27 +50,37 @@ export class Schedules extends Context.Service<
       const bellsOf = (id: DayPlanId | null) =>
         id === null ? Effect.succeed([]) : Effect.map(findDayPlan(id), (plan) => plan.bells);
 
+      const saveDayPlan = SqlSchema.void({
+        Request: DayPlanRow,
+        execute: (row) =>
+          sql`INSERT INTO day_plan ${sql.insert(row)} ON CONFLICT (id) DO UPDATE SET ${sql.update(row, ["id"])}`,
+      });
+      const saveSchedule = SqlSchema.void({
+        Request: Schedule,
+        execute: (row) =>
+          sql`INSERT INTO schedule ${sql.insert(row)} ON CONFLICT (id) DO UPDATE SET ${sql.update(row, ["id"])}`,
+      });
+
       return Schedules.of({
-        saveDayPlan: SqlSchema.void({
-          Request: DayPlanRow,
-          execute: (row) =>
-            sql`INSERT INTO day_plan ${sql.insert(row)} ON CONFLICT (id) DO UPDATE SET ${sql.update(row, ["id"])}`,
-        }),
+        saveDayPlan,
         dayPlans: SqlSchema.findAll({
           Request: Schema.Void,
           Result: DayPlanRow,
           execute: () => sql`SELECT * FROM day_plan ORDER BY name, id`,
         })(),
-        saveSchedule: SqlSchema.void({
-          Request: Schedule,
-          execute: (row) =>
-            sql`INSERT INTO schedule ${sql.insert(row)} ON CONFLICT (id) DO UPDATE SET ${sql.update(row, ["id"])}`,
-        }),
+        saveSchedule,
         schedules: SqlSchema.findAll({
           Request: Schema.Void,
           Result: Schedule,
           execute: () => sql`SELECT * FROM schedule ORDER BY name, id`,
         })(),
+        saveWeek: Effect.fn("Schedules.saveWeek")(function* (id, week) {
+          const planOf = everyDay((day) => DayPlanId.make(`${id}-${day}`));
+          yield* Effect.all(
+            everyDay((day) => saveDayPlan({ id: planOf[day], name: day, bells: week[day] })),
+          );
+          yield* saveSchedule({ id, name: id, ...planOf });
+        }, sql.withTransaction),
         week: Effect.fn("Schedules.week")(function* (id) {
           const schedule = yield* findSchedule(id);
           return yield* Effect.all(everyDay((day) => bellsOf(schedule[day])));

@@ -13,12 +13,14 @@ import * as Ref from "effect/Ref";
 import * as Result from "effect/Result";
 import * as Semaphore from "effect/Semaphore";
 
+import type { Health } from "./health.ts";
 import { LocalClock } from "./localClock.ts";
 import type { LocalMinute } from "./localTime.ts";
 import { type RecordError, type Ring, RingRecord } from "./ringRecord.ts";
 import {
   PlayerFailed,
   type PlayerError,
+  PROBLEMS,
   type Sound,
   SoundPlayer,
   type SpeakerState,
@@ -27,16 +29,6 @@ import { watchSpeaker } from "./speakerWatch.ts";
 
 const LONGEST_WAIT = Duration.seconds(5);
 const RETRY_WAIT = Duration.seconds(2);
-
-const PROBLEMS = {
-  NoSpeaker: "no-speaker",
-  SoundUnplayable: "sound-unplayable",
-  PlayerFailed: "player-failed",
-} as const;
-
-export type Health =
-  | { readonly _tag: "Working" }
-  | { readonly _tag: "Failing"; readonly since: DateTime.Utc; readonly why: string };
 
 /** Rings the bells of the live week for as long as its layer lives. */
 export class BellEngine extends Context.Service<

@@ -22,6 +22,7 @@ import {
   SoundUnplayable,
   type Volume,
 } from "./bells/soundPlayer.ts";
+import { Screen } from "./screen/screen.ts";
 
 const BUILT_IN = "built-in";
 
@@ -98,7 +99,8 @@ export const makeComputer = Effect.fnUntraced(function* (zone: string, wallClock
    */
   const runGenta = (file: string) =>
     Effect.provide(
-      BellEngine.layer.pipe(
+      Screen.layer.pipe(
+        Layer.provideMerge(BellEngine.layer),
         Layer.provideMerge(RingRecord.layer),
         Layer.provideMerge(Schedules.layer),
         Layer.provideMerge(layerDatabase(file)),

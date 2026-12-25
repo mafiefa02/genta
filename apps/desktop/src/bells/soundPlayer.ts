@@ -35,6 +35,16 @@ export class PlayerFailed extends Schema.TaggedError<PlayerFailed>()("PlayerFail
 
 export type PlayerError = NoSpeaker | SoundUnplayable | PlayerFailed;
 
+/** The same errors in the database and on the screen. */
+export const Problem = Schema.Literals(["no-speaker", "sound-unplayable", "player-failed"]);
+export type Problem = typeof Problem.Type;
+
+export const PROBLEMS = {
+  NoSpeaker: "no-speaker",
+  SoundUnplayable: "sound-unplayable",
+  PlayerFailed: "player-failed",
+} as const satisfies Record<PlayerError["_tag"], Problem>;
+
 export type ReadySound = {
   /** Plays the sound to its end. An interrupt stops the sound. */
   readonly play: (volume: Volume) => Effect.Effect<void, PlayerFailed>;

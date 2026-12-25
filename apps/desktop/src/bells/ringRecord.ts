@@ -23,13 +23,10 @@ import {
 } from "./localTime.ts";
 import { type Bell, type ScheduleId, Week } from "./schedule.ts";
 import { Schedules } from "./schedules.ts";
-import { Sound, Volume } from "./soundPlayer.ts";
+import { Problem, Sound, Volume } from "./soundPlayer.ts";
 
 const HISTORY_DAYS = 31;
 const LAST_TIME = LocalTime.make("23:59");
-
-const Problem = Schema.Literals(["no-speaker", "sound-unplayable", "player-failed"]);
-export type Problem = typeof Problem.Type;
 
 const RingState = Schema.Literals([
   "waiting",
@@ -65,6 +62,7 @@ const EngineRow = Schema.Struct({
   /** The date on which no bell of the live week makes a sound. */
   muted_on: Schema.NullOr(LocalDate),
 });
+type EngineRow = typeof EngineRow.Type;
 
 type ComingBell = Pick<Bell, "name" | "sound"> & { readonly minute: LocalMinute };
 
@@ -83,8 +81,26 @@ export type Day = {
 const isOver = (rings: ReadonlyArray<Ring>) =>
   rings.some(({ state }) => state !== "waiting" && state !== "withdrawn");
 
+/** What the screen shows about the bells, at one reading of the clock. */
+type Overview = {
+  readonly minute: LocalMinute;
+  readonly today: Day;
+  /** The first bell of the next seven days that has not had its minute and is not muted. */
+  readonly next: Pick<ComingBell, "minute" | "name"> | null;
+  readonly liveWeek: Week;
+  readonly muted: boolean;
+  readonly volume: Volume;
+};
+
 const earliest = Order.min<LocalMinute>(Order.String);
 const latest = Order.max<LocalMinute>(Order.String);
+
+/**
+ * The loop may be behind the clock. A bell that it could not record yet is still to come, or no list
+ * would show it.
+ */
+const reachedBy = ({ position }: EngineRow, now: LocalMinute) =>
+  position === null ? now : earliest(position, now);
 
 /** The bells of the week in the minutes after `after`, up to and including `until`. */
 const bellsBetween = (week: Week, after: LocalMinute, until: LocalMinute) => {
@@ -138,6 +154,9 @@ export class RingRecord extends Context.Service<
     /** Every sound that starts from now on plays at it. */
     readonly volume: Effect.Effect<Volume, RecordError>;
     readonly setVolume: (volume: Volume) => Effect.Effect<void, SqlError.SqlError>;
+    readonly liveWeek: Effect.Effect<Week, RecordError>;
+    /** It never writes. */
+    readonly overview: Effect.Effect<Overview, RecordError>;
     readonly day: (date: LocalDate) => Effect.Effect<Day, RecordError>;
   }
 >()("genta/bells/RingRecord") {
@@ -270,6 +289,34 @@ export class RingRecord extends Context.Service<
         };
       }).pipe(sql.withTransaction);
 
+      const dayAt = Effect.fnUntraced(function* (
+        date: LocalDate,
+        now: LocalMinute,
+        engine: EngineRow,
+      ) {
+        const reached = reachedBy(engine, now);
+        const rings = (yield* ringsOf(date)).filter(
+          ({ state, minute }) => state !== "withdrawn" || minute <= reached,
+        );
+        // A minute that rang under a wrong date does not ring again.
+        const recorded = new Set(Arr.map(rings, ({ minute }) => minute));
+        const yesterdayEnd = toMinute(addDays(date, -1), LAST_TIME);
+        return {
+          rings: Arr.map(rings, (ring) => ({
+            ...Struct.omit(ring, ["state"]),
+            status: statusOf(ring, now),
+          })),
+          coming:
+            date === dateOf(now)
+              ? bellsBetween(
+                  engine.live_week,
+                  latest(reached, yesterdayEnd),
+                  toMinute(date, LAST_TIME),
+                ).filter(({ minute }) => !recorded.has(minute))
+              : [],
+        };
+      });
+
       return RingRecord.of({
         catchUp,
         waiting,
@@ -310,32 +357,35 @@ export class RingRecord extends Context.Service<
         volume: Effect.map(readEngine, ({ volume }) => volume),
         setVolume: (volume) => sql`UPDATE engine SET volume = ${volume}`,
 
-        day: Effect.fn("RingRecord.day")(function* (date) {
+        liveWeek: Effect.map(readEngine, ({ live_week }) => live_week),
+
+        overview: Effect.gen(function* () {
           const now = yield* clock.minute;
-          const { live_week: week, position } = yield* readEngine;
-          // The loop may be behind the clock. A bell that it could not record yet is still to come,
-          // or no list would show it.
-          const reached = position === null ? now : earliest(position, now);
-          const rings = (yield* ringsOf(date)).filter(
-            ({ state, minute }) => state !== "withdrawn" || minute <= reached,
-          );
-          // A minute that rang under a wrong date does not ring again.
-          const recorded = new Set(Arr.map(rings, ({ minute }) => minute));
-          const yesterdayEnd = toMinute(addDays(date, -1), LAST_TIME);
+          const engine = yield* readEngine;
+          const date = dateOf(now);
+          const today = yield* dayAt(date, now, engine);
+
+          // The bells of this minute are in the record, unless the loop is behind the clock.
+          const after = latest(reachedBy(engine, now), addMinutes(now, -1));
+          const until = toMinute(addDays(date, 7), LAST_TIME);
+          const ahead = Arr.groupBy(yield* ringsBetween({ after, until }), ({ minute }) => minute);
+          const next =
+            today.rings.find(({ status }) => status === "waiting") ??
+            bellsBetween(engine.live_week, after, until).find(
+              ({ minute }) => dateOf(minute) !== engine.muted_on && !isOver(ahead[minute] ?? []),
+            );
           return {
-            rings: Arr.map(rings, (ring) => ({
-              ...Struct.omit(ring, ["state"]),
-              status: statusOf(ring, now),
-            })),
-            coming:
-              date === dateOf(now)
-                ? bellsBetween(
-                    week,
-                    latest(reached, yesterdayEnd),
-                    toMinute(date, LAST_TIME),
-                  ).filter(({ minute }) => !recorded.has(minute))
-                : [],
+            minute: now,
+            today,
+            next: next ?? null,
+            liveWeek: engine.live_week,
+            muted: engine.muted_on === date,
+            volume: engine.volume,
           };
+        }).pipe(sql.withTransaction),
+
+        day: Effect.fn("RingRecord.day")(function* (date) {
+          return yield* dayAt(date, yield* clock.minute, yield* readEngine);
         }, sql.withTransaction),
       });
     }),
