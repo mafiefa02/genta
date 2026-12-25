@@ -11,7 +11,7 @@ export const showTrayIcon = () =>
 $ErrorActionPreference = 'Stop'
 $icons = Get-ChildItem '${ICONS}' | Where-Object { $_.GetValue('ExecutablePath') -like '*\\Genta.exe' }
 if (-not $icons) { throw 'Windows does not know the tray icon of Genta.' }
-$icons | Set-ItemProperty -Name IsPromoted -Type DWord -Value 1`);
+$icons | ForEach-Object { Set-ItemProperty -Path $_.PSPath -Name IsPromoted -Type DWord -Value 1 }`);
 
 /**
  * Moves the mouse to the tray icon and clicks its right button. The click goes through Explorer, as
@@ -26,9 +26,9 @@ using System.Runtime.InteropServices;
 using System.Text;
 using System.Threading;
 public static class Tray {
-  struct Icon { public int Size; public IntPtr Window; public uint Id; public Guid Guid; }
-  struct Rect { public int Left, Top, Right, Bottom; }
-  struct Point { public int X, Y; }
+  public struct Icon { public int Size; public IntPtr Window; public uint Id; public Guid Guid; }
+  public struct Rect { public int Left, Top, Right, Bottom; }
+  public struct Point { public int X, Y; }
   [DllImport("user32.dll", CharSet = CharSet.Unicode)] static extern IntPtr FindWindowEx(IntPtr parent, IntPtr after, string name, string title);
   [DllImport("user32.dll")] static extern uint GetWindowThreadProcessId(IntPtr window, out uint pid);
   [DllImport("shell32.dll")] static extern int Shell_NotifyIconGetRect(ref Icon icon, out Rect rect);
