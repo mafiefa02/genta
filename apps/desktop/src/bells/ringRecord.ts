@@ -129,6 +129,8 @@ export type RecordError = SqlError.SqlError | Schema.SchemaError;
 export class RingRecord extends Context.Service<
   RingRecord,
   {
+    /** The last minute that the run of Genta before this one saw. `null` on the first run. */
+    readonly reachedBefore: LocalMinute | null;
     /** Records every bell that the clock has reached since the last call. */
     readonly catchUp: Effect.Effect<
       {
@@ -182,6 +184,9 @@ export class RingRecord extends Context.Service<
         Result: EngineRow,
         execute: () => sql`SELECT * FROM engine`,
       })().pipe(Effect.catchTags({ NoSuchElementError: Effect.die }));
+
+      // Read here, because the first look moves the position.
+      const { position: reachedBefore } = yield* readEngine;
 
       const ringsOf = SqlSchema.findAll({
         Request: LocalDate,
@@ -327,6 +332,7 @@ export class RingRecord extends Context.Service<
       });
 
       return RingRecord.of({
+        reachedBefore,
         catchUp,
         waiting,
 

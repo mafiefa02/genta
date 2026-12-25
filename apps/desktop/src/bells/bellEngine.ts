@@ -50,6 +50,8 @@ export class BellEngine extends Context.Service<
      * from time to time, but never while a sound plays.
      */
     readonly speaker: Effect.Effect<SpeakerState>;
+    /** The same without a look, so it can be asked all day. Only the bells keep it fresh. */
+    readonly knownSpeaker: Effect.Effect<SpeakerState>;
     /** Cuts the sound that plays, and ends when it is silent. */
     readonly stop: Effect.Effect<void>;
   }
@@ -269,6 +271,7 @@ export class BellEngine extends Context.Service<
         sounding: Effect.sync(() => sounding),
         ringNow,
         speaker: Effect.suspend(() => speaker.ask({ sounding })),
+        knownSpeaker: speaker.known,
         stop: FiberHandle.clear(turn),
       });
     }),

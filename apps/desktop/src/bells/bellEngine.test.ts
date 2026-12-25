@@ -1582,6 +1582,44 @@ layer(NodeServices.layer)("BellEngine", (it) => {
     }),
   );
 
+  it.effect("tells what it knows about the speaker without a look at it", () =>
+    Effect.gen(function* () {
+      const { computer, runGenta } = yield* makeComputer(JAKARTA, `${MONDAY} 06:40`);
+      computer.speaker = false;
+      yield* Effect.gen(function* () {
+        const { knownSpeaker } = yield* BellEngine;
+        yield* publish(SCHOOL_DAYS);
+        const askFor = (seconds: number) =>
+          Effect.repeat(Effect.andThen(TestClock.adjust("1 second"), knownSpeaker), {
+            times: seconds - 1,
+          });
+        assert.strictEqual(yield* askFor(200), "unknown");
+        assert.lengthOf(computer.warmed, 0);
+
+        yield* TestClock.adjust("41 seconds");
+        assert.strictEqual(yield* knownSpeaker, "absent");
+        assert.strictEqual(yield* askFor(200), "unknown");
+        assert.deepStrictEqual(computer.warmed, [`${MONDAY} 06:44`]);
+      }).pipe(runGenta);
+    }),
+  );
+
+  it.effect("remembers the minute that the last run had reached", () =>
+    Effect.gen(function* () {
+      const { runGenta, setWallClock } = yield* makeComputer(JAKARTA, `${MONDAY} 06:44`);
+      const reached = Effect.map(RingRecord, ({ reachedBefore }) => reachedBefore);
+      yield* Effect.gen(function* () {
+        assert.isNull(yield* reached);
+        yield* TestClock.adjust("2 minutes");
+      }).pipe(runGenta);
+      yield* setWallClock(`${MONDAY} 09:00`);
+      yield* Effect.gen(function* () {
+        yield* TestClock.adjust("2 minutes");
+        assert.strictEqual(yield* reached, `${MONDAY} 06:46`);
+      }).pipe(runGenta);
+    }),
+  );
+
   it.effect("learns about the speaker from a bell, and does not look while one plays", () =>
     Effect.gen(function* () {
       const { computer, runGenta } = yield* makeComputer(JAKARTA, `${MONDAY} 06:00`);

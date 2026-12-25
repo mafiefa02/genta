@@ -68,6 +68,7 @@ export const watchSpeaker = Effect.fn("watchSpeaker")(function* (player: SoundPl
     learnFrom,
     learnFromSound,
     warm: FiberHandle.run(warming, warm),
+    known: Effect.sync(() => state),
     /** Answers at once with what Genta knows, and looks again in the background when that is old. */
     ask: Effect.fnUntraced(function* ({ sounding }: { readonly sounding: boolean }) {
       // A sound that plays proves a speaker, however long ago Genta looked.
