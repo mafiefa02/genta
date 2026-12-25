@@ -32,5 +32,5 @@ Preconditions: a new profile for `checkFirstRun`, and no bells for `checkScreen`
 
 - The status of a bell comes from the snapshot. The list proves only that the row of that bell changed, so new words for a status break no check.
 - `Snapshot.today` can say `coming` for a bell of a muted day, so the row changes at the mute and the status changes in the minute.
-- The three bells must be bells of today. The check refuses to run in the last minutes before midnight.
+- The three bells must be bells of one day. In the last minutes before midnight, the check waits for the new day. That takes up to four minutes.
 - `openScreen` makes the page behave as if its window had the focus, because Windows can keep the window of a script in the back.

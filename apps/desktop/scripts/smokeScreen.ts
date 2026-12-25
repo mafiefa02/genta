@@ -124,20 +124,22 @@ const checkRingByHand = async (screen: ScreenPage, meter: SpeakerMeter | undefin
   console.log("ok: the button rings a bell by hand, turns into a stop, and the stop silences it");
 };
 
-const nextBells = async (app: App) => {
+const nextBells = async (app: App): Promise<readonly [NamedBell, NamedBell, NamedBell]> => {
   const now = await app.clock();
-  const nextStart = Math.ceil(Date.now() / MINUTE_MS) * MINUTE_MS;
+  const nextStart = (Math.floor(Date.now() / MINUTE_MS) + 1) * MINUTE_MS;
   const wait = nextStart - Date.now() < TIME_TO_TYPE_MS ? 1 : 0;
   const bell = (place: number, name: string) => ({
     minute: addMinutes(now, 1 + wait + place),
     start: nextStart + (wait + place) * MINUTE_MS,
     name,
   });
-  const bells = [bell(0, "Bel masuk"), bell(1, "Istirahat"), bell(2, "Bel pulang")] as const;
-  if (dateOf(bells[2].minute) !== dateOf(now)) {
-    throw new Error(`It is ${now}. This check needs bells of today, so run it after midnight.`);
-  }
-  return bells;
+  const bells = [bell(0, "Mulai"), bell(1, "Jeda"), bell(2, "Selesai")] as const;
+  const tomorrow = bells.find(({ minute }) => dateOf(minute) !== dateOf(now));
+  if (tomorrow === undefined) return bells;
+  // The list shows one day, and a mute ends at midnight.
+  console.log(`It is ${now}. The three bells need one day, so they wait for the next.`);
+  await sleepUntil(tomorrow.start);
+  return nextBells(app);
 };
 
 const dayName = (minute: LocalMinute) =>
