@@ -1194,4 +1194,153 @@ layer(NodeServices.layer)("BellEngine", (it) => {
         }).pipe(runGenta);
       }),
   );
+
+  it.effect("rings by hand at the set volume, on a muted day, without a record", () =>
+    Effect.gen(function* () {
+      const { computer, runGenta } = yield* makeComputer(JAKARTA, `${MONDAY} 06:44`);
+      yield* Effect.gen(function* () {
+        const engine = yield* BellEngine;
+        yield* (yield* RingRecord).setVolume(Volume.make(35));
+        yield* mute(true);
+        yield* engine.ringNow;
+        assert.isTrue(yield* engine.sounding);
+        assert.deepStrictEqual(computer.heard, [`${MONDAY} 06:44 built-in`]);
+        yield* TestClock.adjust("11 seconds");
+        assert.isFalse(yield* engine.sounding);
+        assert.deepStrictEqual(computer.volumes, [35]);
+        assert.deepStrictEqual(computer.cut, []);
+        assert.deepStrictEqual(yield* rings(MONDAY), []);
+      }).pipe(runGenta);
+    }),
+  );
+
+  it.effect("lets a due bell cut a bell that was rung by hand", () =>
+    Effect.gen(function* () {
+      const { computer, runGenta } = yield* makeComputer(JAKARTA, `${MONDAY} 06:44`);
+      computer.stopping = Duration.seconds(3);
+      yield* Effect.gen(function* () {
+        yield* publish({ monday: [bell("06:45", "Masuk", "masuk.mp3")] });
+        yield* TestClock.adjust("55 seconds");
+        yield* (yield* BellEngine).ringNow;
+        yield* TestClock.adjust("7 seconds");
+        assert.deepStrictEqual(computer.heard, [`${MONDAY} 06:44 built-in`]);
+        yield* TestClock.adjust("20 seconds");
+        assert.deepStrictEqual(computer.cut, ["built-in"]);
+        assert.deepStrictEqual(computer.heard, [
+          `${MONDAY} 06:44 built-in`,
+          `${MONDAY} 06:45 masuk.mp3`,
+        ]);
+        assert.deepStrictEqual(yield* rings(MONDAY), ["06:45 rang"]);
+      }).pipe(runGenta);
+    }),
+  );
+
+  it.effect("does not ring by hand over a scheduled bell, and does again after it", () =>
+    Effect.gen(function* () {
+      const { computer, runGenta } = yield* makeComputer(JAKARTA, `${MONDAY} 06:44`);
+      yield* Effect.gen(function* () {
+        const engine = yield* BellEngine;
+        yield* publish({ monday: [bell("06:45", "Masuk", "masuk.mp3")] });
+        yield* TestClock.adjust("65 seconds");
+        yield* engine.ringNow;
+        yield* TestClock.adjust("6 seconds");
+        assert.deepStrictEqual(computer.heard, [`${MONDAY} 06:45 masuk.mp3`]);
+        assert.deepStrictEqual(yield* rings(MONDAY), ["06:45 rang"]);
+        yield* engine.ringNow;
+        assert.deepStrictEqual(computer.heard, [
+          `${MONDAY} 06:45 masuk.mp3`,
+          `${MONDAY} 06:45 built-in`,
+        ]);
+        yield* TestClock.adjust("20 seconds");
+        assert.deepStrictEqual(computer.cut, []);
+      }).pipe(runGenta);
+    }),
+  );
+
+  it.effect("plays one sound when it is asked to ring twice", () =>
+    Effect.gen(function* () {
+      const { computer, runGenta } = yield* makeComputer(JAKARTA, `${MONDAY} 06:44`);
+      yield* Effect.gen(function* () {
+        const engine = yield* BellEngine;
+        yield* engine.ringNow;
+        yield* engine.ringNow;
+        yield* TestClock.adjust("30 seconds");
+        assert.lengthOf(computer.heard, 1);
+      }).pipe(runGenta);
+    }),
+  );
+
+  it.effect("says why a bell cannot ring by hand", () =>
+    Effect.gen(function* () {
+      const { computer, runGenta } = yield* makeComputer(JAKARTA, `${MONDAY} 06:44`);
+      computer.speaker = false;
+      yield* Effect.gen(function* () {
+        const engine = yield* BellEngine;
+        assert.strictEqual((yield* Effect.flip(engine.ringNow))._tag, "NoSpeaker");
+        assert.isFalse(yield* engine.sounding);
+        yield* TestClock.adjust("10 seconds");
+        assert.deepStrictEqual(yield* engine.health, { _tag: "Working" });
+      }).pipe(runGenta);
+    }),
+  );
+
+  it.effect("stops a bell that was rung by hand", () =>
+    Effect.gen(function* () {
+      const { computer, runGenta } = yield* makeComputer(JAKARTA, `${MONDAY} 06:44`);
+      yield* Effect.gen(function* () {
+        const engine = yield* BellEngine;
+        yield* engine.stop;
+        yield* engine.ringNow;
+        yield* TestClock.adjust("2 seconds");
+        yield* engine.stop;
+        assert.isFalse(yield* engine.sounding);
+        assert.deepStrictEqual(computer.cut, ["built-in"]);
+        yield* engine.ringNow;
+        assert.lengthOf(computer.heard, 2);
+      }).pipe(runGenta);
+    }),
+  );
+
+  it.effect("stops a scheduled bell, records it as interrupted, and rings the next one", () =>
+    Effect.gen(function* () {
+      const { computer, runGenta } = yield* makeComputer(JAKARTA, `${MONDAY} 06:44`);
+      yield* Effect.gen(function* () {
+        const engine = yield* BellEngine;
+        yield* publish({
+          monday: [bell("06:45", "Masuk", "masuk.mp3"), bell("06:47", "Doa", "doa.mp3")],
+        });
+        yield* TestClock.adjust("65 seconds");
+        assert.isTrue(yield* engine.sounding);
+        yield* engine.stop;
+        assert.isFalse(yield* engine.sounding);
+        assert.deepStrictEqual(yield* rings(MONDAY), ["06:45 interrupted"]);
+        yield* TestClock.adjust("3 minutes");
+        assert.deepStrictEqual(computer.cut, ["masuk.mp3"]);
+        assert.deepStrictEqual(computer.heard, [
+          `${MONDAY} 06:45 masuk.mp3`,
+          `${MONDAY} 06:47 doa.mp3`,
+        ]);
+        assert.deepStrictEqual(yield* rings(MONDAY), ["06:45 interrupted", "06:47 rang"]);
+      }).pipe(runGenta);
+    }),
+  );
+
+  it.effect("rings the second bell of a minute after the first one was stopped", () =>
+    Effect.gen(function* () {
+      const { computer, runGenta } = yield* makeComputer(JAKARTA, `${MONDAY} 06:44`);
+      yield* Effect.gen(function* () {
+        yield* publish({
+          monday: [bell("06:45", "Masuk", "masuk.mp3"), bell("06:45", "Doa", "doa.mp3")],
+        });
+        yield* TestClock.adjust("62 seconds");
+        yield* (yield* BellEngine).stop;
+        yield* TestClock.adjust("20 seconds");
+        assert.deepStrictEqual(computer.heard, [
+          `${MONDAY} 06:45 masuk.mp3`,
+          `${MONDAY} 06:45 doa.mp3`,
+        ]);
+        assert.deepStrictEqual(yield* rings(MONDAY), ["06:45 interrupted", "06:45 rang"]);
+      }).pipe(runGenta);
+    }),
+  );
 });

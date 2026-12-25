@@ -29,6 +29,8 @@ export class PlayerFailed extends Schema.TaggedError<PlayerFailed>()("PlayerFail
   cause: Schema.Defect(),
 }) {}
 
+export type PlayerError = NoSpeaker | SoundUnplayable | PlayerFailed;
+
 export type ReadySound = {
   /** Plays the sound to its end. An interrupt stops the sound. */
   readonly play: (volume: Volume) => Effect.Effect<void, PlayerFailed>;
@@ -44,8 +46,6 @@ export class SoundPlayer extends Context.Service<
      * Succeeds only when a speaker is present and the sound can play. It makes no sound, so the
      * engine can still leave the bell unclaimed.
      */
-    readonly ready: (
-      sound: Sound,
-    ) => Effect.Effect<ReadySound, NoSpeaker | SoundUnplayable | PlayerFailed, Scope.Scope>;
+    readonly ready: (sound: Sound) => Effect.Effect<ReadySound, PlayerError, Scope.Scope>;
   }
 >()("genta/bells/SoundPlayer") {}
