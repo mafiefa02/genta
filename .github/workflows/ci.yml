@@ -78,13 +78,13 @@ jobs:
       # GitHub's Windows computers have no speaker. This adds a virtual one, VB-CABLE.
       - uses: LABSN/sound-ci-helpers@19599c3a177e6420c061a473b5aa63d1bc73c925 # v1.0.6
         timeout-minutes: 3
-      - name: Probe the tray
-        run: node apps/desktop/scripts/probeTray.ts --executable "$env:LOCALAPPDATA\Programs\genta\Genta.exe" --pictures "$env:RUNNER_TEMP\pictures"
-        timeout-minutes: 8
-        continue-on-error: true
       - name: Smoke check the installed app
         run: node apps/desktop/scripts/smoke.ts --executable "$env:LOCALAPPDATA\Programs\genta\Genta.exe" --pictures "$env:RUNNER_TEMP\pictures"
         timeout-minutes: 20
+      - name: Break the tray and see its checks fail
+        if: ${{ !cancelled() }}
+        run: node apps/desktop/scripts/breakTray.ts --pictures "$env:RUNNER_TEMP\pictures"
+        timeout-minutes: 5
       # Also after a failed check, because the pictures can show why it failed.
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         if: ${{ !cancelled() }}
