@@ -45,7 +45,8 @@ run_one() {
   out="$work/out"
   expect="$(sed -n 's/^\\\* EXPECT: //p' "$cfg")"
   start=$SECONDS
-  (cd "$work" && java -Xmx512m -XX:+UseSerialGC -cp "$jar" tlc2.TLC \
+  # TLC unpacks its own modules into the temporary folder. Two runs that share one can fail to parse.
+  (cd "$work" && java -Djava.io.tmpdir="$work" -Xmx512m -XX:+UseSerialGC -cp "$jar" tlc2.TLC \
     -workers 1 -metadir "$work/states" -config "$cfg" BellEngine.tla) > "$out" 2>&1 || true
   took=$((SECONDS - start))
   states="$(grep -Eo '[0-9]+ distinct states found' "$out" | tail -1 | cut -d' ' -f1 || true)"
