@@ -3,7 +3,6 @@ import * as Schema from "effect/Schema";
 import { LocalTime, type Weekday } from "./localTime.ts";
 import { Sound } from "./soundPlayer.ts";
 
-/** Builds a value for each weekday. */
 export const everyDay = <A>(make: (day: Weekday) => A) => ({
   monday: make("monday"),
   tuesday: make("tuesday"),
