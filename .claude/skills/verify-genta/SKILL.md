@@ -25,7 +25,7 @@ cd apps/desktop
 node scripts/smoke.ts
 ```
 
-The run takes about nine minutes, because it waits for real bells in real minutes. Start it in the background. Run one instance at a time: a Mac with 8 GB of memory has no room for two. Leave its window alone during the run, because a real click can stop a bell or mute the day.
+The run takes about twelve minutes, because it waits for real bells in real minutes. Start it in the background. Run one instance at a time: a Mac with 8 GB of memory has no room for two. Leave its window alone during the run, because a real click can stop a bell or mute the day.
 
 The harness makes a new profile in the temporary folder through `GENTA_USER_DATA_DIR`, so it never opens the user's own Genta data. On macOS it always passes `--mute-audio`. **Never start Genta with bells in another way on a Mac, because the user can hear it.**
 
@@ -54,6 +54,7 @@ Before you blame the app, check these:
 | `window.genta`, its updates, and the stop after a close       | macOS, Windows | [window-bridge](features/window-bridge.md)   |
 | The screen: first day, edit, ring by hand, mute, and volume 0 | macOS, Windows | [use-the-screen](features/use-the-screen.md) |
 | Sounds that a person brings in, and the usual sound           | macOS, Windows | [own-sounds](features/own-sounds.md)         |
+| The screen: sounds of the bells, and bells without a weekday  | macOS, Windows | [own-sounds](features/own-sounds.md)         |
 | The screen without a speaker                                  | Windows        | [use-the-screen](features/use-the-screen.md) |
 | A bell rings, a restart repeats nothing, a quit cuts a bell   | macOS, Windows | [ring-bells](features/ring-bells.md)         |
 | A bell without a speaker, and a change of the time zone       | Windows        | [ring-bells](features/ring-bells.md)         |
@@ -93,7 +94,7 @@ Run it with `node <script>` from `apps/desktop`. `app.send` takes every command 
 - A bell needs two proofs: the speaker meter heard it in its minute, and the record says `rang`. Silence also needs two: the meter heard nothing, and the record says why.
 - `--pictures <folder>` saves the screen in each state, in light and dark. On Windows, a file that ends in `-window` shows the whole window with its title bar, `tray-menu` shows the open menu of the tray icon, `tray-menu-trouble` shows it without a speaker, and `notification-before` and `notification-after` show the notification list of Windows around a lost bell. CI uploads them as `genta-screen-pictures`. Look at them, because no check judges how the screen looks.
 - The meter exists only on Windows. On macOS, report the record alone, and say that no sound was measured.
-- When you add a behavior, add its check to the harness, and make it fail once by breaking the code. A script of your own that imports one check, such as `checkVolumeZero`, shows that in about a minute.
+- When you add a behavior, add its check to the harness, and make it fail once by breaking the code. A script of your own that imports one check, such as `checkSoundScreen`, shows that in a few minutes.
 
 ## Cleanup
 

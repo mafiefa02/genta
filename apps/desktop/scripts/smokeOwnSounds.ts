@@ -25,7 +25,7 @@ import { BELL_MS, SPEAKER_LAG_MS } from "./smokeSounds.ts";
 import type { SpeakerMeter } from "./windowsSpeaker.ts";
 
 // Much shorter than the bell that ships with Genta, so the meter can tell the two apart.
-const TONE_MS = 3000;
+export const TONE_MS = 3000;
 // Publishing takes a moment, and Genta opens the player in the minute before a bell.
 const HEAD_START_MS = 15_000;
 const SAMPLE_RATE = 22_050;
@@ -33,7 +33,7 @@ const SAMPLE_RATE = 22_050;
 // A URL gives `#` and `%` a meaning, and a file name does not.
 const NAME = SoundFile.make("Nada #1 50%.wav");
 
-const makeTone = () => {
+export const makeTone = () => {
   const samples = Math.round((SAMPLE_RATE * TONE_MS) / 1000);
   const wav = Buffer.alloc(44 + samples * 2);
   wav.write("RIFF", 0);

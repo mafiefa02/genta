@@ -34,6 +34,7 @@ import {
 } from "./smokeLogin.ts";
 import { checkOwnSounds } from "./smokeOwnSounds.ts";
 import { checkFirstRun, checkScreen, checkSpeakerGone } from "./smokeScreen.ts";
+import { checkSoundScreen } from "./smokeSoundScreen.ts";
 import { checkSounds } from "./smokeSounds.ts";
 import { hoverFailures } from "./smokeTray.ts";
 import { forgetLoginEntry } from "./windowsLogin.ts";
@@ -114,6 +115,7 @@ try {
   await launchAgain(first);
   await checkScreen(first, meter);
   await checkOwnSounds(first, meter);
+  await checkSoundScreen(first, meter);
 
   const { app: last, checkRecord } = await checkBells({
     app: first,

@@ -84,7 +84,7 @@ jobs:
         continue-on-error: true
       - name: Smoke check the installed app
         run: node apps/desktop/scripts/smoke.ts --executable "$env:LOCALAPPDATA\Programs\genta\Genta.exe" --pictures "$env:RUNNER_TEMP\pictures"
-        timeout-minutes: 20
+        timeout-minutes: 25
       # Also after a failed check, because the pictures can show why it failed.
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         if: ${{ !cancelled() }}
