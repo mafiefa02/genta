@@ -1356,6 +1356,21 @@ layer(Host, { buildPerTest: true })("App", (it) => {
       }),
     );
 
+    it.effect("does not offer to remove the sound of a bell that has no weekday yet", () =>
+      Effect.gen(function* () {
+        const play = yield* open(
+          makeFakeGenta(show({ live: NO_BELLS }), { files: [SONG, ANNOUNCEMENT] }),
+        );
+        yield* play.click(button("Tambah bel"));
+        yield* play.fill("Jam bel baru", "7");
+        yield* play.click(button(/^Suara bel baru/));
+        yield* play.click(button("Lagu istirahat"));
+        yield* play.click(button("Suara bel baru 07.00: Lagu istirahat"));
+        yield* play.expect(button("Hapus suara Lagu istirahat")).toBeAbsent();
+        yield* play.expect(button("Hapus suara Pengumuman pulang")).toExist();
+      }),
+    );
+
     it.effect("says why Genta kept a sound that a bell took meanwhile", () =>
       Effect.gen(function* () {
         const fake = STATES.soundUnused();

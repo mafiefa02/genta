@@ -140,6 +140,8 @@ const useOf = MenuDef.fragment((h, option: BellSound) => {
     const count = bells.draft || bells.live;
     return count > 0 ? `${count} bel` : "Dipakai";
   }
+  // Genta knows nothing yet of a bell without a weekday.
+  if (option === chosenOf(h.props)) return null;
   return h.button
     .attrs({
       type: "button",
